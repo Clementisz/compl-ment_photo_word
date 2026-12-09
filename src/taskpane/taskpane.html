@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Insertion photos Word</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script src="nef-preview.js"></script>
+  <link rel="stylesheet" href="taskpane.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="app-header">
+      <img src="../../assets/icon-32.png" alt="" width="24" height="24" />
+      <h1>Insertion de photos</h1>
+    </header>
+
+    <section class="card">
+      <h2>1. Photos</h2>
+      <div class="file-row">
+        <label class="file-button" for="file-input">
+          <span class="file-button-icon">＋</span>
+          Choisir des photos…
+        </label>
+        <label class="file-button" for="folder-input">
+          <span class="file-button-icon">📁</span>
+          Choisir un dossier…
+        </label>
+      </div>
+      <input id="file-input" type="file" accept="image/*,.nef,.nrw" multiple hidden />
+      <input id="folder-input" type="file" webkitdirectory hidden />
+      <div id="photo-list" class="photo-list" aria-live="polite"></div>
+      <p id="photo-summary" class="muted"></p>
+      <button id="clear-button" class="link-button hidden" type="button">Tout effacer</button>
+      <p class="muted small">Un dossier = une série : chargez un dossier, insérez le document,
+      effacez le volet, puis passez au dossier suivant.</p>
+    </section>
+
+    <section class="card">
+      <h2>2. Disposition</h2>
+      <div class="mode-switch" role="radiogroup" aria-label="Mode de disposition">
+        <label>
+          <input type="radio" name="mode" value="auto" checked />
+          Automatique
+        </label>
+        <label>
+          <input type="radio" name="mode" value="manual" />
+          Modèle manuel
+        </label>
+      </div>
+      <div id="auto-help" class="muted small">
+        Les modèles sont choisis automatiquement selon le nombre et l'orientation des photos,
+        avec 3 pages A4 maximum.
+      </div>
+      <div id="manual-help" class="muted small hidden">
+        Toutes les photos sont insérées avec le modèle choisi. Les photos de l'autre
+        orientation sont adaptées à la cellule.
+      </div>
+      <div id="layout-picker" class="layout-picker hidden">
+        <label for="layout-select">Modèle de page</label>
+        <select id="layout-select"></select>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Options</h2>
+      <label class="checkbox">
+        <input type="checkbox" id="opt-landscape" checked />
+        Mettre le document en A4 paysage
+      </label>
+      <label class="checkbox">
+        <input type="checkbox" id="opt-border" checked />
+        Bordures fines autour des photos
+      </label>
+      <label class="checkbox">
+        <input type="checkbox" id="opt-order" />
+        Conserver l'ordre de sélection
+      </label>
+      <p class="muted small">Qualité maximale : les fichiers (JPEG, PNG) sont insérés tels quels,
+      sans aucune recompression. Les NEF sont convertis via leur aperçu JPEG intégré.</p>
+    </section>
+
+    <button id="insert-button" class="primary" disabled>Insérer les photos</button>
+
+    <div id="preview-plan" class="card hidden">
+      <h2>Plan d'insertion</h2>
+      <div id="plan-content"></div>
+    </div>
+
+    <p id="status" class="status" role="status"></p>
+  </div>
+
+  <script src="taskpane.js"></script>
+</body>
+</html>
