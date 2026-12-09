@@ -5,7 +5,10 @@
   "description": "Complément Word : insertion automatique de photos en A4 paysage (2 lignes de 4, 2 portraits, etc.)",
   "scripts": {
     "test": "node test/layouts.test.js && node test/nef-preview.test.js",
-    "check": "node --check src/taskpane/taskpane.js && node --check src/taskpane/layouts.js && node --check src/taskpane/nef-preview.js && node --check src/taskpane/commands.js && node --check test/layouts.test.js && node --check test/nef-preview.test.js",
-    "serve": "npx --yes office-addin-dev-certs install && npx --yes http-server -S -p 3000 ."
+    "check": "node --check src/taskpane/taskpane.js && node --check src/taskpane/layouts.js && node --check src/taskpane/nef-preview.js && node --check src/taskpane/commands.js && node --check serve.js && node --check test/layouts.test.js && node --check test/nef-preview.test.js",
+    "serve": "node serve.js"
+  },
+  "devDependencies": {
+    "office-addin-dev-certs": "^3.0.1"
   }
 }
