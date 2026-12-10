@@ -3,16 +3,11 @@
   "use strict";
 
   var MM_TO_PT = 72 / 25.4;   // points
-  var MM_TO_EMU = 3600;       // DrawingML
   var THUMB_EDGE = 96;
   var MO = 1024 * 1024;
   var RAW_RE = /\.(nef|nrw)$/i;
 
   var photos = [];
-  var docPrSeed = 1000 + Math.floor(Math.random() * 900000);
-  var floatingSupported = true;
-  var lastFloatingError = "";
-  var lastFloatingOoxml = "";
 
   var els = {};
 
@@ -318,8 +313,9 @@
         page.photoIndexes.length + "</td></tr>";
     });
     html += "</table>";
-    html += '<p class="small muted">' + plan.pages.length + " page(s) A4 paysage — photos flottantes " +
-      "derrière le texte, alignées sur une grille de " + PhotoLayouts.GRID + " mm.</p>";
+    html += '<p class="small muted">' + plan.pages.length + " page(s) A4 paysage — photos " +
+      "alignées par rangées, redimensionnées case par case ; habillage modifiable " +
+      "après coup dans Word.</p>";
     els.planContent.innerHTML = html;
   }
 
@@ -347,18 +343,15 @@
                 var breakParagraph = body.insertParagraph("", Word.InsertLocation.end);
                 breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
               }
-              var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
               setStatus("Insertion page " + (pageIndex + 1) + "/" + plan.pages.length + "…", "");
-              await insertFloatingPage(context, body, page, pagePhotos, pageIndex);
+              await insertInlinePage(context, body, page);
             }
 
             var totalMo = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0) / MO;
             setStatus(plan.pages.length + " page(s) insérée(s) à la fin du document — " +
               photos.length + " photos (" + totalMo.toFixed(1) + " Mo). " +
-              (floatingSupported
-                ? "Photos flottantes, déplaçables derrière le texte."
-                : "Attention : transformation flottante refusée par Word — photos en ligne.") + " " +
-              "Effacez le volet avant la série suivante.", floatingSupported ? "ok" : "error");
+              "Pour déplacer une photo librement : clic droit > Habillage du texte > " +
+              "Derrière le texte. Effacez le volet avant la série suivante.", "ok");
             els.insertButton.disabled = false;
           });
         });
@@ -399,149 +392,37 @@
     });
   }
 
-  function snapToGrid(value) {
-    return Math.round(value / PhotoLayouts.GRID) * PhotoLayouts.GRID;
-  }
-
-  /* Calcule les positions absolues (mm, page) des photos d'une page. */
-  function planPlacements(page, pagePhotos) {
+  /* Insère une page : une rangée = un paragraphe centré contenant les photos côte à
+   * côte, chacune redimensionnée exactement à sa case du plan. L'espace restant de la
+   * rangée est réparti au-dessus/en-dessous (espacements en points) pour que la
+   * géométrie du plan soit respectée page entière, avec un minimum de vide. */
+  async function insertInlinePage(context, body, page) {
     var layout = page.layout;
-    var placements = [];
-    for (var i = 0; i < pagePhotos.length; i++) {
-      var photo = pagePhotos[i];
-      var rect = PhotoLayouts.cellRect(layout, i);
-      var size = PhotoLayouts.fitInCell(rect.w, rect.h, photo.width, photo.height);
-      var x = PhotoLayouts.MARGIN + rect.x + (rect.w - size[0]) / 2;
-      var y = PhotoLayouts.MARGIN + rect.y + (rect.h - size[1]) / 2;
-      x = snapToGrid(x);
-      y = snapToGrid(y);
-      x = Math.min(Math.max(x, PhotoLayouts.MARGIN),
-        PhotoLayouts.PAGE_W - PhotoLayouts.MARGIN - size[0]);
-      y = Math.min(Math.max(y, PhotoLayouts.MARGIN),
-        PhotoLayouts.PAGE_H - PhotoLayouts.MARGIN - size[1]);
-      placements.push({ photo: photo, x: x, y: y, w: size[0], h: size[1] });
-    }
-    return placements;
-  }
-
-  /* Insère une page : images flottantes (habillage derrière le texte), ancrées dans un
-   * paragraphe porteur, positions absolues sur la page. Les images sont d'abord
-   * insérées en ligne (crée les relations d'images), puis l'OOXML **renvoyé par Word
-   * lui-même** est transformé en place : <wp:inline> devient <wp:anchor>, ce qui
-   * conserve l'enveloppe et les espaces de noms exacts de Word. Si Word refuse la
-   * transformation, les photos restent en ligne (repli) plutôt que d'échouer. */
-  async function insertFloatingPage(context, body, page, pagePhotos, pageIndex) {
-    var placements = planPlacements(page, pagePhotos);
-    var anchorParagraph = body.insertParagraph("", Word.InsertLocation.end);
-    for (var q = 0; q < placements.length; q++) {
-      anchorParagraph.insertInlinePictureFromBase64(placements[q].photo.base64, Word.InsertLocation.end);
-    }
-    await context.sync();
-
-    if (!floatingSupported) return;
-
-    var anchorRange = anchorParagraph.getRange();
-    var ooxmlResult = anchorRange.getOoxml();
-    await context.sync();
-    var original = ooxmlResult.value || "";
-    var inlines = original.match(/<wp:inline[\s\S]*?<\/wp:inline>/g) || [];
-    if (inlines.length !== placements.length) {
-      console.warn("Transformation flottante impossible (" + inlines.length + "/" +
-        placements.length + " images trouvées) : images laissées en ligne.");
-      return;
-    }
-    var docPrBase = docPrSeed + pageIndex * 1000 + 1;
-    var patched = patchInlineToAnchors(original, inlines, placements, docPrBase);
-    var attempts = [];
-    var noProlog = patched.replace(/<\?xml[\s\S]*?\?>\s*/i, "");
-    attempts.push(noProlog);
-    var inner = extractInnerBody(noProlog);
-    if (inner) attempts.push(wrapGenericBody(inner));
-    for (var attempt = 0; attempt < attempts.length; attempt++) {
-      try {
-        anchorRange.insertOoxml(attempts[attempt], Word.InsertLocation.replace);
-        await context.sync();
-        return;
-      } catch (error) {
-        lastFloatingError = "tentative " + (attempt + 1) + "/" + attempts.length + " : " +
-          ((error && (error.code || error.message)) || error);
-        if (attempt === attempts.length - 1) {
-          floatingSupported = false;
-          lastFloatingOoxml = original;
-          console.warn("Transformation flottante refusée par Word. Début du OOXML reçu :",
-            original.substring(0, 1500), error);
-          setStatus("Word a refusé la transformation en images flottantes : les photos " +
-            "restent insérées en ligne (redimensionnées), mais sans déplacement libre.", "error");
+    var cellIndex = 0;
+    for (var r = 0; r < layout.rows.length; r++) {
+      var row = layout.rows[r];
+      var rowH = row.h * PhotoLayouts.CONTENT_H;
+      var paragraph = body.insertParagraph("", Word.InsertLocation.end);
+      paragraph.alignment = Word.Alignment.centered;
+      var maxH = 0;
+      for (var c = 0; c < row.cells.length; c++) {
+        var photo = photos[page.photoIndexes[cellIndex]];
+        var rect = PhotoLayouts.cellRect(layout, cellIndex);
+        cellIndex++;
+        var size = PhotoLayouts.fitInCell(rect.w, rect.h, photo.width, photo.height);
+        var picture = paragraph.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.end);
+        picture.width = size[0] * MM_TO_PT;
+        picture.height = size[1] * MM_TO_PT;
+        if (size[1] > maxH) maxH = size[1];
+        if (c < row.cells.length - 1) {
+          paragraph.insertText("  ", Word.InsertLocation.end);
         }
       }
+      var leftover = Math.max(0, (rowH - maxH) / 2 - 1);
+      paragraph.spaceBefore = leftover * MM_TO_PT;
+      paragraph.spaceAfter = leftover * MM_TO_PT;
     }
-  }
-
-  /* Remplace chaque <wp:inline> par un <wp:anchor> positionné, dans le OOXML exact
-   * renvoyé par Word (l'enveloppe et les espaces de noms restent ceux de Word). */
-  function patchInlineToAnchors(ooxml, inlines, placements, docPrBase) {
-    var updated = ooxml;
-    for (var index = 0; index < inlines.length; index++) {
-      var anchorXml = anchorFromInline(inlines[index], placements[index], docPrBase + index);
-      updated = updated.replace(inlines[index], function () { return anchorXml; });
-    }
-    return updated;
-  }
-
-  function extractInnerBody(ooxml) {
-    var open = ooxml.match(/<w:body[^>]*>/);
-    var close = ooxml.lastIndexOf("</w:body>");
-    if (open && close > open.index) {
-      return ooxml.substring(open.index + open[0].length, close);
-    }
-    return null;
-  }
-
-  function wrapGenericBody(inner) {
-    return '<w:body' +
-      ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
-      ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"' +
-      ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
-      ' xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"' +
-      ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
-      ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' +
-      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' +
-      ' xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"' +
-      ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"' +
-      ' mc:Ignorable="w14 wp14 a14">' + inner + '</w:body>';
-  }
-
-  function anchorFromInline(inlineXml, placement, docPrId) {
-    var docPrMatch = inlineXml.match(/<wp:docPr\b[^>]*(?:\/>|>[\s\S]*?<\/wp:docPr>)/);
-    var docPr = docPrMatch ? docPrMatch[0] : '<wp:docPr id="' + docPrId + '" name="Photo ' + docPrId + '"/>';
-    docPr = docPr
-      .replace(/id="\d+"/, 'id="' + docPrId + '"')
-      .replace(/name="[^"]*"/, 'name="Photo ' + docPrId + '"');
-    var framePrMatch = inlineXml.match(/<wp:cNvGraphicFramePr\b[^>]*(?:\/>|>[\s\S]*?<\/wp:cNvGraphicFramePr>)/);
-    var framePr = framePrMatch ? framePrMatch[0] : "<wp:cNvGraphicFramePr/>";
-    var graphicStart = inlineXml.indexOf("<a:graphic");
-    var graphicEnd = inlineXml.indexOf("</a:graphic>");
-    var graphic = graphicStart >= 0 && graphicEnd > graphicStart
-      ? inlineXml.substring(graphicStart, graphicEnd + "</a:graphic>".length)
-      : "";
-    var x = Math.round(placement.x * MM_TO_EMU);
-    var y = Math.round(placement.y * MM_TO_EMU);
-    var cx = Math.round(placement.w * MM_TO_EMU);
-    var cy = Math.round(placement.h * MM_TO_EMU);
-    graphic = graphic.replace(/(<a:ext cx=")\d+(" cy=")\d+("\/>)/, "$1" + cx + "$2" + cy + "$3");
-    return '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0"' +
-      ' relativeHeight="' + (251658240 + docPrId) + '" behindDoc="1" locked="0"' +
-      ' layoutInCell="1" allowOverlap="1">' +
-      '<wp:simplePos x="0" y="0"/>' +
-      '<wp:positionH relativeFrom="page"><wp:posOffset>' + x + '</wp:posOffset></wp:positionH>' +
-      '<wp:positionV relativeFrom="page"><wp:posOffset>' + y + '</wp:posOffset></wp:positionV>' +
-      '<wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
-      '<wp:effectExtent l="0" t="0" r="0" b="0"/>' +
-      '<wp:wrapNone/>' +
-      docPr +
-      framePr +
-      graphic +
-      '</wp:anchor>';
+    await context.sync();
   }
 
   function runDiagnostics() {
@@ -558,11 +439,6 @@
       add("createImageBitmap", typeof window.createImageBitmap === "function" ? "oui" : "NON");
       add("File.arrayBuffer", File.prototype.arrayBuffer ? "oui" : "NON");
       add("Photos chargées", photos.length);
-      if (lastFloatingError) add("Transformation flottante", "ÉCHEC — " + lastFloatingError);
-      if (lastFloatingOoxml) {
-        add("Début du OOXML refusé", "\n" +
-          lastFloatingOoxml.substring(0, 900).replace(/</g, "\n<"));
-      }
     } catch (diagError) {
       lines.push("Diagnostic interrompu : " + (diagError.message || diagError));
     }

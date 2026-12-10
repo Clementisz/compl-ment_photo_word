@@ -53,10 +53,13 @@ minimiser le vide sur chaque page — **sans limite de nombre de pages**.
   (pages « 2 photos paysage empilées ») en mode automatique.
 - **Mode manuel** : un seul modèle pour toutes les photos (l'orientation opposée est
   adaptée à la cellule).
-- **Photos flottantes** : chaque image est insérée avec l'habillage **« Derrière le
-  texte »** — elles se déplacent librement à la souris dans Word, et s'aimantent sur
-  une **grille de 5 mm** pour rester alignées. Aucun tableau n'est inséré (donc aucun
-  tableau vide parasite).
+- **Photos en ligne, alignées par rangées** : chaque rangée du modèle est un
+  paragraphe centré ; chaque photo est redimensionnée exactement à sa case du plan
+  et l'espace restant de la rangée est réparti au-dessus/en-dessous — la géométrie
+  du plan est respectée page entière, avec un minimum de vide. Aucun tableau
+  n'est inséré. Pour déplacer une photo librement ensuite : clic droit >
+  **Habillage du texte > Derrière le texte** (à régler au cas par cas : Word sur
+  le web n'accepte pas la transformation automatique en images flottantes).
 - Options : mise en page A4 paysage automatique du document, conservation de l'ordre
   de sélection.
 - Aperçu du **plan d'insertion** (pages, modèles, nombre de photos par page) avant
@@ -144,9 +147,9 @@ npm run serve
    ajustez : mode **Automatique**, **Pèle-mêle 2 pages**, **Pèle-mêle 3 pages**
    ou **Modèle manuel** (ex. « 8 photos (2 lignes de 4) »).
 3. Cliquez **Insérer les photos** : le document passe en A4 paysage (option
-   active) et les pages sont créées à la fin du document. Les photos sont
-   flottantes (derrière le texte) : déplacez-les librement, elles s'aimantent
-   sur une grille de 5 mm.
+   active) et les pages sont créées à la fin du document, photos alignées par
+   rangées selon le plan. Pour un déplacement libre d'une photo : clic droit >
+   Habillage du texte > Derrière le texte.
 4. **Tout effacer**, puis passez au dossier suivant (un document Word par série :
    enregistrez sous un nouveau nom avant la série suivante).
 
@@ -179,9 +182,9 @@ Compléments > « Charger mon complément » > `manifest.xml`.
   `section.pageSetup` nécessite une version récente de Word. En cas d'échec, le volet
   affiche un avertissement : réglez la mise en page manuellement
   (*Mise en page → Orientation → Paysage*, *Taille → A4*).
-- Les photos sont transformées d'images en ligne en images flottantes via une
-  réécriture OOXML ; sur une version de Word qui renverrait un OOXML inattendu, le
-  complément laisse les images en ligne (comportement dégradé, signalé en console).
+- Les photos sont insérées **en ligne** (Word sur le web ne permet pas de poser
+  des images flottantes de façon fiable via l'API) : le déplacement libre se
+  règle photo par photo via l'habillage du texte.
 - EXIF : l'orientation des photos est respectée quand le navigateur applique
   l'orientation EXIF (cas des navigateurs récents) ; sans cela, une photo tournée
   apparaîtrait dans son sens brut.
