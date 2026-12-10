@@ -27,6 +27,11 @@
   });
 
   Office.onReady(function () {
+    if (typeof PhotoLayouts === "undefined" || typeof NefPreview === "undefined") {
+      setStatus("Script interne non chargé (layouts.js / nef-preview.js). Rechargez le volet " +
+        "ou vérifiez le serveur local.", "error");
+      return;
+    }
     els.fileInput = document.getElementById("file-input");
     els.folderInput = document.getElementById("folder-input");
     els.photoList = document.getElementById("photo-list");
