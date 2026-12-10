@@ -49,6 +49,7 @@
     els.planCard = document.getElementById("preview-plan");
     els.planContent = document.getElementById("plan-content");
     els.optLandscape = document.getElementById("opt-landscape");
+    els.optLarge = document.getElementById("opt-large");
     els.optOrder = document.getElementById("opt-order");
     els.diagnosticButton = document.getElementById("diagnostic-button");
 
@@ -72,6 +73,7 @@
       radio.addEventListener("change", onModeChange);
     });
     els.layoutSelect.addEventListener("change", updateUi);
+    els.optLarge.addEventListener("change", updateUi);
     els.optOrder.addEventListener("change", function () {
       if (els.optOrder.checked) sortPhotosBySelection();
       updateUi();
@@ -245,7 +247,9 @@
 
   function currentPlan() {
     if (photos.length === 0) return null;
-    return PhotoLayouts.buildPlan(photos, mode(), els.layoutSelect.value);
+    return PhotoLayouts.buildPlan(photos, mode(), els.layoutSelect.value, {
+      largeAsHalfPage: !els.optLarge || els.optLarge.checked
+    });
   }
 
   function updateUi() {
@@ -276,7 +280,9 @@
 
     var portraitCount = photos.filter(function (p) { return p.isPortrait; }).length;
     var rawCount = photos.filter(function (p) { return p.raw; }).length;
-    var largeCount = photos.filter(function (p) { return p.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES; }).length;
+    var largeCount = els.optLarge && els.optLarge.checked
+      ? photos.filter(function (p) { return p.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES; }).length
+      : 0;
     var summary;
     if (photos.length === 0) {
       summary = "Aucune photo sélectionnée.";
@@ -284,7 +290,7 @@
       summary = photos.length + " photo(s) — " + portraitCount + " portrait(s), " +
         (photos.length - portraitCount) + " paysage(s)" +
         (rawCount > 0 ? " dont " + rawCount + " NEF (aperçu JPEG intégré)" : "") +
-        (largeCount > 0 ? " dont " + largeCount + " grand(s) format(s) (> 10 Mo, 1/2 page)" : "") +
+        (largeCount > 0 ? " dont " + largeCount + " en demi-page (> 10 Mo)" : "") +
         ". Poids total : " + (photos.reduce(function (s, p) { return s + p.sourceBytes; }, 0) / MO).toFixed(1) +
         " Mo — qualité d'origine, aucune compression.";
     }
@@ -340,7 +346,7 @@
               }
               var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
               setStatus("Insertion page " + (pageIndex + 1) + "/" + plan.pages.length + "…", "");
-              await insertFloatingPage(context, body, page, pagePhotos);
+              await insertFloatingPage(context, body, page, pagePhotos, pageIndex);
             }
 
             var totalMo = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0) / MO;
@@ -416,7 +422,7 @@
    * paragraphe porteur, positions absolues sur la page. Les images sont d'abord
    * insérées en ligne (crée les relations d'images), puis leur OOXML est transformé
    * en ancres positionnées. */
-  async function insertFloatingPage(context, body, page, pagePhotos) {
+  async function insertFloatingPage(context, body, page, pagePhotos, pageIndex) {
     var placements = planPlacements(page, pagePhotos);
     var anchorParagraph = body.insertParagraph("", Word.InsertLocation.end);
     for (var q = 0; q < placements.length; q++) {

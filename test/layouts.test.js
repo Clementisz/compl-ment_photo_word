@@ -147,5 +147,23 @@ check("summary : répartitions courantes", () => {
   assert.ok(["stack2", "pair2"].includes(plan2.pages[0].layout.id), "n=2 : " + plan2.pages[0].layout.id);
 });
 
+check("option largeAsHalfPage:false : les photos > 10 Mo ne vont plus en demi-page", () => {
+  const big = { isPortrait: false, sourceBytes: 12 * 1024 * 1024 };
+  const photos = new Array(7).fill(big);
+  const half = PhotoLayouts.buildPlan(photos, "auto", "grid8");
+  assert.ok(half.pages.every(p => p.layout.id === "stack2" || p.layout.id === "full1"),
+    "case cochée : " + planSummary(half));
+  const normal = PhotoLayouts.buildPlan(photos, "auto", "grid8", { largeAsHalfPage: false });
+  assert.ok(normal.pages.every(p => p.layout.id !== "stack2"),
+    "case décochée : " + planSummary(normal));
+  assert.equal(totalPhotos(normal), 7);
+});
+
+check("option largeAsHalfPage s'applique aussi aux pèles-mêles", () => {
+  const big = { isPortrait: false, sourceBytes: 12 * 1024 * 1024 };
+  const pele = PhotoLayouts.buildPlan(new Array(10).fill(big), "manual", "pele2", { largeAsHalfPage: false });
+  assert.ok(pele.pages.every(p => p.layout.id !== "stack2"), planSummary(pele));
+});
+
 console.log(failures ? failures + " échec(s)" : "tous les tests passent");
 process.exit(failures ? 1 : 0);

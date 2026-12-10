@@ -183,11 +183,13 @@
   }
 
   /* Plan complet pour une liste de photos [{isPortrait, sourceBytes}].
-   * - automatique : photos > 10 Mo en pages 1/2 page (2 par page), portraits par
-   *   paires en pages « côte à côte », le reste réparti au mieux (pages illimitées).
+   * - automatique : photos > 10 Mo en pages 1/2 page (2 par page) sauf si
+   *   options.largeAsHalfPage est false, portraits par paires en pages
+   *   « côte à côte », le reste réparti au mieux (pages illimitées).
    * - manuel : soit un modèle unique pour toutes les photos, soit pèle-mêle sur
    *   2 ou 3 pages (pele2 / pele3). */
-  function buildPlan(photos, mode, manualLayoutId) {
+  function buildPlan(photos, mode, manualLayoutId, options) {
+    var largeAsHalf = !(options && options.largeAsHalfPage === false);
     var indexes = [];
     for (var i = 0; i < photos.length; i++) indexes.push(i);
 
@@ -209,9 +211,9 @@
     var normals = [];
     for (var p = 0; p < indexes.length; p++) {
       var photo = photos[indexes[p]];
-      (photo.sourceBytes > LARGE_PHOTO_BYTES ? larges : normals).push(indexes[p]);
+      (largeAsHalf && photo.sourceBytes > LARGE_PHOTO_BYTES ? larges : normals).push(indexes[p]);
     }
-    while (larges.length >= 2) {
+    while (largeAsHalf && larges.length >= 2) {
       pages.push({ layout: layoutById("stack2"), photoIndexes: [larges.shift(), larges.shift()] });
     }
     if (larges.length === 1) normals.push(larges.shift());
