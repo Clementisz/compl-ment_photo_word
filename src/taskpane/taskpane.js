@@ -337,7 +337,7 @@
               var page = plan.pages[pageIndex];
               if (pageIndex > 0) {
                 var breakParagraph = body.insertParagraph("", Word.InsertLocation.end);
-                breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.end);
+                breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
               }
               var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
               try {
