@@ -6,6 +6,7 @@
   var THUMB_EDGE = 96;
   var MO = 1024 * 1024;
   var RAW_RE = /\.(nef|nrw)$/i;
+  var SPACE_MM = 0.9;         // largeur approx. d'une espace (police Normal 11 pt)
 
   var photos = [];
 
@@ -85,6 +86,18 @@
     if (els.diagnosticButton) {
       els.diagnosticButton.addEventListener("click", runDiagnostics);
     }
+    [
+      ["tool-same-height", function () { toolUniform("height"); }],
+      ["tool-same-width", function () { toolUniform("width"); }],
+      ["tool-uniform", function () { toolUniform("uniform"); }],
+      ["tool-align-left", function () { toolAlign("left"); }],
+      ["tool-align-center", function () { toolAlign("center"); }],
+      ["tool-align-right", function () { toolAlign("right"); }],
+      ["tool-even-space", toolEvenSpacing]
+    ].forEach(function (pair) {
+      var button = document.getElementById(pair[0]);
+      if (button) button.addEventListener("click", pair[1]);
+    });
 
     updateUi();
   });
@@ -396,33 +409,49 @@
     });
   }
 
+  /* Nombre d'espaces pour un espacement voulu (mm) entre images d'une rangée. */
+  function spacerForGap(gapMm) {
+    if (gapMm < SPACE_MM / 2) return 1;
+    return Math.max(1, Math.min(100, Math.round(gapMm / SPACE_MM)));
+  }
+
   /* Insère une page : une rangée = un paragraphe centré contenant les photos côte à
-   * côte, chacune redimensionnée exactement à sa case du plan. L'espace restant de la
-   * rangée est réparti au-dessus/en-dessous (espacements en points) pour que la
-   * géométrie du plan soit respectée page entière, avec un minimum de vide. */
+   * côte, chacune redimensionnée exactement à sa case du plan, avec un espacement
+   * équitable entre elles. L'espace vertical restant de la rangée est réparti
+   * au-dessus/en-dessous (espacements en points) pour respecter la géométrie du plan. */
   async function insertInlinePage(context, body, page) {
     var layout = page.layout;
     var cellIndex = 0;
     for (var r = 0; r < layout.rows.length; r++) {
       var row = layout.rows[r];
       var rowH = row.h * PhotoLayouts.CONTENT_H;
-      var paragraph = body.insertParagraph("", Word.InsertLocation.end);
-      paragraph.alignment = Word.Alignment.centered;
-      paragraph.lineSpacing = 12;
-      paragraph.spaceBefore = 0;
-      paragraph.spaceAfter = 0;
+      var sizes = [];
+      var sumW = 0;
       var maxH = 0;
       for (var c = 0; c < row.cells.length; c++) {
         var photo = photos[page.photoIndexes[cellIndex]];
         var rect = PhotoLayouts.cellRect(layout, cellIndex);
         cellIndex++;
         var size = PhotoLayouts.fitInCell(rect.w, rect.h, photo.width, photo.height);
-        var picture = paragraph.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.end);
-        picture.width = size[0] * MM_TO_PT;
-        picture.height = size[1] * MM_TO_PT;
+        sizes.push({ photo: photo, w: size[0], h: size[1] });
+        sumW += size[0];
         if (size[1] > maxH) maxH = size[1];
-        if (c < row.cells.length - 1) {
-          paragraph.insertText("  ", Word.InsertLocation.end);
+      }
+      var paragraph = body.insertParagraph("", Word.InsertLocation.end);
+      paragraph.alignment = Word.Alignment.centered;
+      paragraph.lineSpacing = 12;
+      paragraph.spaceBefore = 0;
+      paragraph.spaceAfter = 0;
+      var gapMm = sizes.length > 1
+        ? Math.max(0, (PhotoLayouts.CONTENT_W - sumW) / (sizes.length - 1))
+        : 0;
+      var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
+      for (var s = 0; s < sizes.length; s++) {
+        var picture = paragraph.insertInlinePictureFromBase64(sizes[s].photo.base64, Word.InsertLocation.end);
+        picture.width = sizes[s].w * MM_TO_PT;
+        picture.height = sizes[s].h * MM_TO_PT;
+        if (s < sizes.length - 1) {
+          paragraph.insertText(spacer, Word.InsertLocation.end);
         }
       }
       var leftover = Math.max(0, (rowH - maxH) / 2 - 2);
@@ -430,6 +459,127 @@
       paragraph.spaceAfter = leftover * MM_TO_PT;
     }
     await context.sync();
+  }
+
+  /* Redimensionnement groupé proportionnel de toutes les images du document.
+   * - "height"  : même hauteur, sur la plus petite (réduction uniquement) ;
+   * - "width"   : même largeur, sur la plus petite ;
+   * - "uniform" : toutes dans le rectangle de la plus petite (échelle adaptée). */
+  function toolUniform(mode) {
+    Word.run(function (context) {
+      var pics = context.document.body.inlinePictures;
+      pics.load("items/width,items/height");
+      return context.sync().then(function () {
+        var items = pics.items;
+        if (items.length === 0) {
+          setStatus("Aucune image dans le document.", "error");
+          return;
+        }
+        if (mode === "height") {
+          var refH = Math.min.apply(null, items.map(function (p) { return p.height; }));
+          items.forEach(function (p) {
+            var f = refH / p.height;
+            p.width = Math.round(p.width * f * 100) / 100;
+            p.height = Math.round(refH * 100) / 100;
+          });
+        } else if (mode === "width") {
+          var refW = Math.min.apply(null, items.map(function (p) { return p.width; }));
+          items.forEach(function (p) {
+            var f = refW / p.width;
+            p.height = Math.round(p.height * f * 100) / 100;
+            p.width = Math.round(refW * 100) / 100;
+          });
+        } else {
+          var ref = items.reduce(function (a, b) {
+            return (a.width * a.height <= b.width * b.height) ? a : b;
+          });
+          items.forEach(function (p) {
+            var f = Math.min(ref.width / p.width, ref.height / p.height);
+            p.width = Math.round(p.width * f * 100) / 100;
+            p.height = Math.round(p.height * f * 100) / 100;
+          });
+        }
+        return context.sync().then(function () {
+          setStatus("Redimensionnement appliqué à " + items.length + " image(s).", "ok");
+        });
+      });
+    }).catch(function (error) {
+      setStatus("Erreur : " + ((error && (error.message || error)) || "inconnue"), "error");
+      console.error(error);
+    });
+  }
+
+  /* Alignement (gauche / centre / droite) des rangées de photos : un paragraphe
+   * ne contenant que des images et des espaces est aligné, les paragraphes de
+   * texte existants ne sont pas touchés. */
+  function toolAlign(alignment) {
+    var wordAlignment = alignment === "left" ? Word.Alignment.left :
+      alignment === "right" ? Word.Alignment.right : Word.Alignment.centered;
+    Word.run(function (context) {
+      var paras = context.document.body.paragraphs;
+      paras.load("items/text");
+      return context.sync().then(function () {
+        var touched = 0;
+        paras.items.forEach(function (para) {
+          if ((para.text || "").trim() === "") {
+            para.alignment = wordAlignment;
+            touched++;
+          }
+        });
+        return context.sync().then(function () {
+          setStatus("Alignement appliqué (" + touched + " rangée(s)/paragraphe(s) vides).", "ok");
+        });
+      });
+    }).catch(function (error) {
+      setStatus("Erreur : " + ((error && (error.message || error)) || "inconnue"), "error");
+      console.error(error);
+    });
+  }
+
+  /* Espacement équitable : dans chaque rangée (paragraphe d'images sans texte),
+   * remplace les séparateurs par un nombre d'espaces calculé pour répartir
+   * équitablement les images sur la largeur de la zone de contenu. */
+  function toolEvenSpacing() {
+    Word.run(function (context) {
+      var paras = context.document.body.paragraphs;
+      paras.load("items/text");
+      return context.sync().then(function () {
+        var rows = paras.items.filter(function (p) { return (p.text || "").trim() === ""; });
+        rows.forEach(function (p) { p.inlinePictures.load("items/width,items/height"); });
+        return context.sync().then(function () {
+          var searches = [];
+          rows.forEach(function (para) {
+            var items = para.inlinePictures.items;
+            if (items.length < 2) return;
+            var sumW = items.reduce(function (s, pic) { return s + pic.width; }, 0) / MM_TO_PT;
+            var gapMm = (PhotoLayouts.CONTENT_W - sumW) / (items.length - 1);
+            if (gapMm < SPACE_MM / 2) return;
+            var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
+            searches.push({ range: para.getRange(), spacer: spacer });
+          });
+          return searches.reduce(function (chain, entry) {
+            return chain.then(function () {
+              var found = entry.range.search(" {1,}", { matchWildcards: true });
+              found.load("items");
+              return context.sync().then(function () {
+                found.items.forEach(function (match) {
+                  match.insertText(entry.spacer, Word.InsertLocation.replace);
+                });
+                return context.sync();
+              });
+            });
+          }, Promise.resolve()).then(function () {
+            setStatus(searches.length > 0
+              ? "Espacement équitable appliqué sur " + searches.length + " rangée(s)."
+              : "Rien à ajuster (rangées pleines ou une seule image par rangée).",
+              "ok");
+          });
+        });
+      });
+    }).catch(function (error) {
+      setStatus("Erreur : " + ((error && (error.message || error)) || "inconnue"), "error");
+      console.error(error);
+    });
   }
 
   function runDiagnostics() {

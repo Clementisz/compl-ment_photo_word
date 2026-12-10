@@ -245,3 +245,21 @@ button.primary:not(:disabled):hover { background: var(--brand-dark); }
   background: var(--brand);
   transition: width 0.2s;
 }
+
+.tools-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tools-grid button {
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tools-grid button:hover { border-color: var(--brand); }
