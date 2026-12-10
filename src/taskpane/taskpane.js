@@ -332,6 +332,7 @@
           return Word.run(async function (context) {
             var body = context.document.body;
 
+            var useTables = true;
             for (var pageIndex = 0; pageIndex < plan.pages.length; pageIndex++) {
               var page = plan.pages[pageIndex];
               if (pageIndex > 0) {
@@ -339,7 +340,21 @@
                 breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.end);
               }
               var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
-              await insertPageTable(context, body, page, pagePhotos);
+              try {
+                if (useTables) {
+                  await insertPageTable(context, body, page, pagePhotos);
+                } else {
+                  await insertPageParagraphs(context, body, page, pagePhotos);
+                }
+              } catch (pageError) {
+                if (useTables && /ApiNotFound/i.test(String(pageError && pageError.message))) {
+                  useTables = false;
+                  setStatus("Tableaux indisponibles ici : insertion en mode paragraphes…", "");
+                  await insertPageParagraphs(context, body, page, pagePhotos);
+                } else {
+                  throw pageError;
+                }
+              }
             }
 
             try {
@@ -502,6 +517,36 @@
         await context.sync();
       } catch (error) {
         throw new Error("[photo " + (index + 1) + " : " + photo.name + "] " + describeError(error));
+      }
+    }
+  }
+
+  /* Secours Word Online : pas de tableau (API indisponible), chaque rangée de la grille
+   * devient un paragraphe centré contenant les photos côte à côte (APIs WordApi 1.1). */
+  async function insertPageParagraphs(context, body, page, pagePhotos) {
+    var layout = page.layout;
+    var cell = PhotoLayouts.cellSize(layout);
+
+    for (var r = 0; r < layout.rows; r++) {
+      body.insertParagraph("", Word.InsertLocation.end).alignment = Word.Alignment.centered;
+      for (var c = 0; c < layout.cols; c++) {
+        var index = r * layout.cols + c;
+        if (index >= pagePhotos.length) break;
+        var photo = pagePhotos[index];
+        var size = PhotoLayouts.fitInCell(
+          cell[0] - PhotoLayouts.GAP,
+          cell[1] - PhotoLayouts.GAP,
+          photo.width,
+          photo.height
+        );
+        var picture = body.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.end);
+        picture.width = size[0] * MM_TO_PT;
+        picture.height = size[1] * MM_TO_PT;
+      }
+      await context.sync();
+      if (r < layout.rows - 1) {
+        body.insertParagraph("", Word.InsertLocation.end);
+        await context.sync();
       }
     }
   }
