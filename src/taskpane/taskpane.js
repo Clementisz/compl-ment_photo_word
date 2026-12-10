@@ -438,43 +438,74 @@
       for (var c = 0; c < layout.cols; c++) rowValues.push("");
       values.push(rowValues);
     }
-    var table = body.insertTable(layout.rows, layout.cols, Word.InsertLocation.end, values);
-    try {
-      table.styleBuiltIn = els.optBorder.checked
-        ? Word.BuiltInStyleName.tableGrid
-        : Word.BuiltInStyleName.normalTable;
-    } catch (error) {
-      console.warn("Style de tableau non appliqué : ", error);
-    }
-    table.columns.load("items");
-    table.rows.load("items");
-    await context.sync();
 
-    table.columns.items.forEach(function (column) {
-      column.width = cellW * MM_TO_PT;
-    });
-    table.rows.items.forEach(function (row) {
-      row.height = cellH * MM_TO_PT;
-      row.heightRule = Word.HeightRule.exactly;
-    });
+    var table;
+    try {
+      table = body.insertTable(layout.rows, layout.cols, Word.InsertLocation.end, values);
+      table.columns.load("items");
+      table.rows.load("items");
+      await context.sync();
+    } catch (error) {
+      throw new Error("[création du tableau] " + describeError(error));
+    }
+
+    try {
+      table.columns.items.forEach(function (column) {
+        column.width = cellW * MM_TO_PT;
+      });
+      table.rows.items.forEach(function (row) {
+        row.setHeight(cellH * MM_TO_PT, Word.RowHeightRule.exactly);
+      });
+      await context.sync();
+    } catch (error) {
+      throw new Error("[dimensions] " + describeError(error));
+    }
+
+    try {
+      if (els.optBorder.checked) {
+        table.styleBuiltIn = Word.BuiltInStyleName.tableGrid;
+      } else {
+        for (var br = 0; br < layout.rows; br++) {
+          for (var bc = 0; bc < layout.cols; bc++) {
+            var borderedCell = table.getCell(br, bc);
+            [Word.BorderLocation.top, Word.BorderLocation.left,
+              Word.BorderLocation.bottom, Word.BorderLocation.right]
+              .forEach(function (side) {
+                borderedCell.getBorder(side).type = Word.BorderType.none;
+              });
+          }
+        }
+      }
+      await context.sync();
+    } catch (error) {
+      throw new Error("[bordures] " + describeError(error));
+    }
 
     for (var index = 0; index < pagePhotos.length; index++) {
       var photo = pagePhotos[index];
       var row = Math.floor(index / layout.cols);
       var col = index % layout.cols;
-      var cellBody = table.getCell(row, col).body;
-      var size = PhotoLayouts.fitInCell(
-        cellW - PhotoLayouts.GAP,
-        cellH - PhotoLayouts.GAP,
-        photo.width,
-        photo.height
-      );
-      cellBody.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.replace);
-      cellBody.paragraphs.getFirst().alignment = Word.Alignment.centered;
-      var pictures = cellBody.inlinePictures;
-      pictures.getFirst().width = size[0] * MM_TO_PT;
-      pictures.getFirst().height = size[1] * MM_TO_PT;
+      try {
+        var cellBody = table.getCell(row, col).body;
+        var size = PhotoLayouts.fitInCell(
+          cellW - PhotoLayouts.GAP,
+          cellH - PhotoLayouts.GAP,
+          photo.width,
+          photo.height
+        );
+        cellBody.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.replace);
+        cellBody.paragraphs.getFirst().alignment = Word.Alignment.centered;
+        var pictures = cellBody.inlinePictures;
+        pictures.getFirst().width = size[0] * MM_TO_PT;
+        pictures.getFirst().height = size[1] * MM_TO_PT;
+        await context.sync();
+      } catch (error) {
+        throw new Error("[photo " + (index + 1) + " : " + photo.name + "] " + describeError(error));
+      }
     }
-    await context.sync();
+  }
+
+  function describeError(error) {
+    return (error && (error.message || error)) || "erreur inconnue";
   }
 })();
