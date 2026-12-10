@@ -37,8 +37,48 @@
     { id: "grid6",  label: "6 photos (2 x 3)",                 rows: uniformGrid(2, 3) },
     { id: "grid8",  label: "8 photos (2 lignes de 4)",         rows: uniformGrid(2, 4) },
     { id: "grid12", label: "12 photos (3 x 4)",                rows: uniformGrid(3, 4) },
-    { id: "grid16", label: "16 photos (4 x 4)",                rows: uniformGrid(4, 4) }
+    { id: "grid16", label: "16 photos (4 x 4)",                rows: uniformGrid(4, 4) },
+    { id: "c_alt4", label: "Perso : portrait+paysage / paysage+portrait",
+      rows: [{ h: 0.5, cells: [{ w: 0.5, o: "P" }, { w: 0.5, o: "H" }] },
+             { h: 0.5, cells: [{ w: 0.5, o: "H" }, { w: 0.5, o: "P" }] }] },
+    { id: "c_h4",   label: "Perso : 4 paysages (2 + 2)",
+      rows: orientRows([0.5, 0.5], [2, 2], "H") },
+    { id: "c_p3",   label: "Perso : 3 portraits",
+      rows: orientRows([1], [3], "P") },
+    { id: "c_h9",   label: "Perso : 9 paysages (3 x 3)",
+      rows: orientRows([1 / 3, 1 / 3, 1 / 3], [3, 3, 3], "H") },
+    { id: "c_mix8", label: "Perso : 3 portraits / 2 paysages / 3 portraits",
+      rows: orientRows([1 / 3, 1 / 3, 1 / 3], [3, 2, 3], ["P", "H", "P"]) },
+    { id: "c_h5",   label: "Perso : 2 paysages / 1 paysage / 2 paysages",
+      rows: orientRows([0.3, 0.4, 0.3], [2, 1, 2], "H") }
   ];
+
+  /* Rangées à orientation imposée : hauteurs (fractions), nombre de cellules par
+   * rangée, orientation "P" (portrait) / "H" (paysage) par rangée ou par rangée
+   * individuelle. Les cellules sont des objets {w, o} ; les cellules des anciens
+   * modèles restent de simples fractions (aucune orientation imposée). */
+  function orientRows(heights, counts, orients) {
+    return heights.map(function (h, r) {
+      var o = Array.isArray(orients) ? orients[r] : orients;
+      var cells = [];
+      for (var c = 0; c < counts[r]; c++) cells.push({ w: 1 / counts[r], o: o });
+      return { h: h, cells: cells };
+    });
+  }
+
+  function cellFraction(cell) {
+    return typeof cell === "number" ? cell : cell.w;
+  }
+
+  function cellOrient(cell) {
+    return typeof cell === "number" ? null : (cell.o || null);
+  }
+
+  function layoutHasOrient(layout) {
+    return layout.rows.some(function (row) {
+      return row.cells.some(function (cell) { return cellOrient(cell) !== null; });
+    });
+  }
 
   function layoutById(id) {
     for (var i = 0; i < LAYOUTS.length; i++) {
@@ -62,7 +102,7 @@
       var rowH = row.h * CONTENT_H;
       var x = 0;
       for (var c = 0; c < row.cells.length; c++) {
-        var cellW = row.cells[c] * CONTENT_W;
+        var cellW = cellFraction(row.cells[c]) * CONTENT_W;
         if (count === index) {
           return {
             x: x + GAP / 2,
@@ -112,6 +152,7 @@
       var best = null;
       for (var i = 0; i < LAYOUTS.length; i++) {
         var layout = LAYOUTS[i];
+        if (layoutHasOrient(layout)) continue; // dispositions perso : manuel uniquement
         var cap = layoutCapacity(layout);
         var cand;
         if (cap >= c) {
@@ -161,6 +202,7 @@
         return;
       }
       for (var i = startIdx; i < LAYOUTS.length; i++) {
+        if (layoutHasOrient(LAYOUTS[i])) continue; // dispositions perso : manuel uniquement
         pages.push(LAYOUTS[i]);
         recurse(i, pages, capsSum + layoutCapacity(LAYOUTS[i]));
         pages.pop();
@@ -178,6 +220,43 @@
       var slice = indexes.slice(cursor, cursor + cap);
       cursor += cap;
       pages.push({ layout: layouts[i], photoIndexes: slice });
+    }
+    return pages;
+  }
+
+  /* Pages pour un modèle à orientation imposée : les portraits vont dans les cases
+   * "P", les paysages dans les cases "H" (ordre des cases respecté) ; les photos
+   * restantes remplissent les cases encore libres. */
+  function pagesFromOrientLayout(layout, photos, indexes) {
+    var cap = layoutCapacity(layout);
+    var remaining = indexes.slice();
+    var pages = [];
+    while (remaining.length > 0) {
+      var assigned = new Array(cap);
+      var cellIdx = 0;
+      layout.rows.forEach(function (row) {
+        row.cells.forEach(function (cell) {
+          var o = cellOrient(cell);
+          if (o) {
+            for (var i = 0; i < remaining.length; i++) {
+              if ((o === "P") === !!photos[remaining[i]].isPortrait) {
+                assigned[cellIdx] = remaining.splice(i, 1)[0];
+                break;
+              }
+            }
+          }
+          cellIdx++;
+        });
+      });
+      for (var k = 0; k < cap; k++) {
+        if (assigned[k] === undefined && remaining.length > 0) {
+          assigned[k] = remaining.shift();
+        }
+      }
+      pages.push({
+        layout: layout,
+        photoIndexes: assigned.filter(function (v) { return v !== undefined; })
+      });
     }
     return pages;
   }
@@ -201,6 +280,9 @@
         // capacité insuffisante : retombe sur l'automatique
       } else {
         var layout = layoutById(manualLayoutId) || LAYOUTS[4];
+        if (layoutHasOrient(layout)) {
+          return { pages: pagesFromOrientLayout(layout, photos, indexes) };
+        }
         return { pages: pagesFromLayouts(new Array(Math.ceil(photos.length / layoutCapacity(layout))).fill(layout), indexes) };
       }
     }

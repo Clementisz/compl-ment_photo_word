@@ -52,7 +52,12 @@ minimiser le vide sur chaque page — **sans limite de nombre de pages**.
 - **Grandes photos (> 10 Mo)** : placées en **grand format (demi-page A4)**
   (pages « 2 photos paysage empilées ») en mode automatique.
 - **Mode manuel** : un seul modèle pour toutes les photos (l'orientation opposée est
-  adaptée à la cellule).
+  adaptée à la cellule). Les modèles « **Perso :** … » imposent en plus l'orientation
+  de chaque case : les portraits vont dans les cases P, les paysages dans les cases H,
+  les photos en trop remplissent les cases libres. Dispositions fournies :
+  portrait+paysage / paysage+portrait · 4 paysages (2+2) · 3 portraits ·
+  9 paysages (3×3) · 3 portraits / 2 paysages / 3 portraits ·
+  2 paysages / 1 paysage / 2 paysages.
 - **Photos en ligne, alignées par rangées** : chaque rangée du modèle est un
   paragraphe centré ; chaque photo est redimensionnée exactement à sa case du plan
   et l'espace restant de la rangée est réparti au-dessus/en-dessous — la géométrie

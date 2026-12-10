@@ -165,5 +165,39 @@ check("option largeAsHalfPage s'applique aussi aux pèles-mêles", () => {
   assert.ok(pele.pages.every(p => p.layout.id !== "stack2"), planSummary(pele));
 });
 
+check("dispositions perso : capacités et cellules dans la zone de contenu", () => {
+  ["c_alt4", "c_h4", "c_p3", "c_h9", "c_mix8", "c_h5"].forEach(id => {
+    const layout = PhotoLayouts.LAYOUTS.find(l => l.id === id);
+    assert.ok(layout, "modèle " + id + " existe");
+    const caps = { c_alt4: 4, c_h4: 4, c_p3: 3, c_h9: 9, c_mix8: 8, c_h5: 5 };
+    assert.equal(PhotoLayouts.layoutCapacity(layout), caps[id], id);
+    for (let i = 0; i < caps[id]; i++) {
+      const rect = PhotoLayouts.cellRect(layout, i);
+      assert.ok(rect, id + " cellule " + i);
+      assert.ok(rect.x >= 0 && rect.y >= 0, id + " origine cellule " + i);
+      assert.ok(rect.x + rect.w <= PhotoLayouts.CONTENT_W + 0.01, id + " largeur cellule " + i);
+      assert.ok(rect.y + rect.h <= PhotoLayouts.CONTENT_H + 0.01, id + " hauteur cellule " + i);
+    }
+  });
+});
+
+check("disposition perso : portraits dans les cases P, paysages dans les cases H", () => {
+  const P = { isPortrait: true, sourceBytes: 100 };
+  const H = { isPortrait: false, sourceBytes: 100 };
+  // ordre volontairement mélangé : les cases doivent réattribuer selon l'orientation
+  const plan = PhotoLayouts.buildPlan([H, P, P, H], "manual", "c_alt4");
+  assert.equal(plan.pages.length, 1);
+  // cases : [P, H, H, P] -> portraits aux cases 0 et 3, paysages aux cases 1 et 2
+  assert.deepEqual(plan.pages[0].photoIndexes, [1, 0, 3, 2]);
+  const plan8 = PhotoLayouts.buildPlan(
+    [P, P, P, H, H, P, P, P], "manual", "c_mix8");
+  // L1 : 3 portraits (0,1,2) ; L2 : 2 paysages (3,4) ; L3 : 3 portraits (5,6,7)
+  assert.deepEqual(plan8.pages[0].photoIndexes, [0, 1, 2, 3, 4, 5, 6, 7]);
+  const plan9 = PhotoLayouts.buildPlan(new Array(11).fill(H), "manual", "c_h9");
+  assert.equal(plan9.pages.length, 2);
+  assert.equal(plan9.pages[0].photoIndexes.length, 9);
+  assert.equal(plan9.pages[1].photoIndexes.length, 2);
+});
+
 console.log(failures ? failures + " échec(s)" : "tous les tests passent");
 process.exit(failures ? 1 : 0);
