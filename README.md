@@ -149,6 +149,15 @@ l'**Espace d'administration Microsoft 365** (Intégration > Applications Office)
 et servez les fichiers statiques depuis un hébergement HTTPS de production (les
 URL `SourceLocation` du manifeste sont alors à mettre à jour).
 
+### Important : Office 2024 / Office perpétuel (clé d'activation)
+
+Les versions **perpétuelles** d'Office (2021, 2024 avec clé d'activation) **ne prennent pas
+en charge le chargement de compléments de test** : ni le bouton « Charger mon complément »
+dans « Mes compléments », ni l'onglet « Dossier partagé ». Ces mécanismes sont réservés à
+**Microsoft 365** (abonnement). Sur Office 2024, utilisez **Word sur le web**
+(https://www.office.com/launch/word) avec `npm run serve` en marche : Insertion >
+Compléments > « Charger mon complément » > `manifest.xml`.
+
 ## Limites connues
 
 - La mise en page A4 paysage est appliquée à la **première section** du document ;

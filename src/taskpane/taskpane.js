@@ -11,6 +11,21 @@
 
   var els = {};
 
+  function showFatal(message) {
+    try {
+      setStatus(String(message).substring(0, 300), "error");
+    } catch (e) { /* rien */ }
+  }
+
+  window.addEventListener("error", function (event) {
+    showFatal("Erreur JS : " + (event.message || "inconnue") +
+      (event.filename ? " (" + event.filename.split("/").pop() + ":" + event.lineno + ")" : ""));
+  });
+  window.addEventListener("unhandledrejection", function (event) {
+    var reason = event.reason && (event.reason.message || event.reason);
+    showFatal("Promesse rejetée : " + reason);
+  });
+
   Office.onReady(function () {
     els.fileInput = document.getElementById("file-input");
     els.folderInput = document.getElementById("folder-input");
@@ -48,6 +63,10 @@
       updateUi();
     });
     els.insertButton.addEventListener("click", insertIntoWord);
+    els.diagnosticButton = document.getElementById("diagnostic-button");
+    if (els.diagnosticButton) {
+      els.diagnosticButton.addEventListener("click", runDiagnostics);
+    }
     els.clearButton.addEventListener("click", function () {
       photos = [];
       updateUi();
@@ -82,7 +101,11 @@
 
   function onFolderPicked(event) {
     var files = Array.prototype.slice.call(event.target.files || []).filter(isImageFile);
-    if (files.length === 0) return;
+    if (files.length === 0) {
+      setStatus("Aucune image dans ce dossier. Si votre navigateur ne gère pas le choix " +
+        "de dossier, utilisez « Choisir des photos… ».", "error");
+      return;
+    }
     files.sort(function (a, b) {
       var pa = a.webkitRelativePath || a.name;
       var pb = b.webkitRelativePath || b.name;
@@ -300,45 +323,48 @@
     prepareBase64s()
       .then(function () {
         setStatus("Insertion dans Word…", "");
-        return Word.run(async function (context) {
-          var body = context.document.body;
-          if (els.optLandscape.checked) {
-            applyLandscapeA4(context);
-          }
+        return applyLandscapeA4Separate().then(function () {
+          return Word.run(async function (context) {
+            var body = context.document.body;
 
-          for (var pageIndex = 0; pageIndex < plan.pages.length; pageIndex++) {
-            var page = plan.pages[pageIndex];
-            if (pageIndex > 0) {
-              var breakParagraph = body.insertParagraph("", Word.InsertLocation.end);
-              breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.end);
+            for (var pageIndex = 0; pageIndex < plan.pages.length; pageIndex++) {
+              var page = plan.pages[pageIndex];
+              if (pageIndex > 0) {
+                var breakParagraph = body.insertParagraph("", Word.InsertLocation.end);
+                breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.end);
+              }
+              var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
+              await insertPageTable(context, body, page, pagePhotos);
             }
-            var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
-            await insertPageTable(context, body, page, pagePhotos);
-          }
 
-          await context.sync();
-          var totalMo = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0) / MO;
-          setStatus(plan.pages.length + " page(s) insérée(s) — " + photos.length +
-            " photos (" + totalMo.toFixed(1) + " Mo). Effacez le volet avant la série suivante.", "ok");
-          els.insertButton.disabled = false;
+            try {
+              var endParagraph = body.insertParagraph("", Word.InsertLocation.end);
+              endParagraph.getRange().select();
+            } catch (scrollError) {
+              console.warn("Déplacement vers le contenu impossible : ", scrollError);
+            }
+
+            await context.sync();
+            var totalMo = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0) / MO;
+            setStatus(plan.pages.length + " page(s) insérée(s) à la fin du document — " +
+              photos.length + " photos (" + totalMo.toFixed(1) + " Mo). " +
+              "Effacez le volet avant la série suivante.", "ok");
+            els.insertButton.disabled = false;
+          });
         });
       })
       .catch(function (error) {
-        setStatus("Erreur : " + (error.message || error), "error");
+        setStatus("Erreur : " + ((error && (error.message || error)) || "inconnue"), "error");
         els.insertButton.disabled = false;
         console.error(error);
       });
   }
 
-  async function prepareBase64s() {
-    for (var i = 0; i < photos.length; i++) {
-      setStatus("Préparation " + (i + 1) + "/" + photos.length + " (" + photos[i].name + ")…", "");
-      photos[i].base64 = await readAsBase64(photos[i].content);
-    }
-  }
-
-  function applyLandscapeA4(context) {
-    try {
+  /* Mise en page A4 paysage dans un Word.run séparé : un échec (version de Word
+   * sans section.pageSetup) n'empêche pas l'insertion des photos. */
+  function applyLandscapeA4Separate() {
+    if (!els.optLandscape.checked) return Promise.resolve();
+    return Word.run(function (context) {
       var section = context.document.sections.getFirst();
       var setup = section.pageSetup;
       setup.orientation = Word.PageOrientation.landscape;
@@ -348,9 +374,50 @@
       setup.rightMargin = PhotoLayouts.MARGIN * MM_TO_PT;
       setup.topMargin = PhotoLayouts.MARGIN * MM_TO_PT;
       setup.bottomMargin = PhotoLayouts.MARGIN * MM_TO_PT;
-    } catch (error) {
+      return context.sync();
+    }).catch(function (error) {
       console.warn("Mise en page A4 paysage non appliquée : ", error);
-      setStatus("Mise en page A4 paysage non appliquée automatiquement : réglez-la manuellement avant impression.", "error");
+      setStatus("Mise en page A4 paysage non appliquée automatiquement : réglez-la " +
+        "manuellement (Mise en page > Orientation > Paysage, Taille > A4).", "error");
+    });
+  }
+
+  function runDiagnostics() {
+    var lines = [];
+    function add(label, value) { lines.push(label + " : " + value); }
+    try {
+      add("Volet chargé depuis", window.location.href);
+      add("Hôte Office", (Office.context.host || "?") + " / " + (Office.context.platform || "?"));
+      add("Version Office", (Office.context.diagnostics && Office.context.diagnostics.version) || "?");
+      ["1.1", "1.3", "1.5", "1.8"].forEach(function (v) {
+        add("WordApi " + v, Office.context.requirements.isSetSupported("WordApi", v) ? "oui" : "non");
+      });
+      add("Choix de dossier (webkitdirectory)", "webkitdirectory" in els.folderInput ? "oui" : "NON");
+      add("createImageBitmap", typeof window.createImageBitmap === "function" ? "oui" : "NON");
+      add("File.arrayBuffer", File.prototype.arrayBuffer ? "oui" : "NON");
+      add("Photos chargées", photos.length);
+      var canvas = document.createElement("canvas");
+      canvas.width = 10;
+      canvas.height = 10;
+      canvas.getContext("2d").fillRect(0, 0, 10, 10);
+      try {
+        canvas.toDataURL("image/jpeg");
+        add("canvas.toDataURL", "ok");
+      } catch (canvasError) {
+        add("canvas.toDataURL", "ÉCHEC " + canvasError.message);
+      }
+    } catch (diagError) {
+      lines.push("Diagnostic interrompu : " + (diagError.message || diagError));
+    }
+    els.planCard.classList.remove("hidden");
+    els.planContent.innerHTML = "<pre style=\"white-space:pre-wrap;margin:0;font-size:12px\">" +
+      lines.join("\n") + "</pre>";
+  }
+
+  async function prepareBase64s() {
+    for (var i = 0; i < photos.length; i++) {
+      setStatus("Préparation " + (i + 1) + "/" + photos.length + " (" + photos[i].name + ")…", "");
+      photos[i].base64 = await readAsBase64(photos[i].content);
     }
   }
 
