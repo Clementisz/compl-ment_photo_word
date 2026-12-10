@@ -11,6 +11,8 @@
   var photos = [];
   var docPrSeed = 1000 + Math.floor(Math.random() * 900000);
   var floatingSupported = true;
+  var lastFloatingError = "";
+  var lastFloatingOoxml = "";
 
   var els = {};
 
@@ -448,22 +450,65 @@
         placements.length + " images trouvées) : images laissées en ligne.");
       return;
     }
-    var updated = original;
+    var docPrBase = docPrSeed + pageIndex * 1000 + 1;
+    var patched = patchInlineToAnchors(original, inlines, placements, docPrBase);
+    var attempts = [];
+    var noProlog = patched.replace(/<\?xml[\s\S]*?\?>\s*/i, "");
+    attempts.push(noProlog);
+    var inner = extractInnerBody(noProlog);
+    if (inner) attempts.push(wrapGenericBody(inner));
+    for (var attempt = 0; attempt < attempts.length; attempt++) {
+      try {
+        anchorRange.insertOoxml(attempts[attempt], Word.InsertLocation.replace);
+        await context.sync();
+        return;
+      } catch (error) {
+        lastFloatingError = "tentative " + (attempt + 1) + "/" + attempts.length + " : " +
+          ((error && (error.code || error.message)) || error);
+        if (attempt === attempts.length - 1) {
+          floatingSupported = false;
+          lastFloatingOoxml = original;
+          console.warn("Transformation flottante refusée par Word. Début du OOXML reçu :",
+            original.substring(0, 1500), error);
+          setStatus("Word a refusé la transformation en images flottantes : les photos " +
+            "restent insérées en ligne (redimensionnées), mais sans déplacement libre.", "error");
+        }
+      }
+    }
+  }
+
+  /* Remplace chaque <wp:inline> par un <wp:anchor> positionné, dans le OOXML exact
+   * renvoyé par Word (l'enveloppe et les espaces de noms restent ceux de Word). */
+  function patchInlineToAnchors(ooxml, inlines, placements, docPrBase) {
+    var updated = ooxml;
     for (var index = 0; index < inlines.length; index++) {
-      var anchorXml = anchorFromInline(inlines[index], placements[index],
-        docPrSeed + pageIndex * 1000 + index + 1);
+      var anchorXml = anchorFromInline(inlines[index], placements[index], docPrBase + index);
       updated = updated.replace(inlines[index], function () { return anchorXml; });
     }
-    try {
-      anchorRange.insertOoxml(updated, Word.InsertLocation.replace);
-      await context.sync();
-    } catch (error) {
-      floatingSupported = false;
-      console.warn("Transformation flottante refusée par Word. Début du OOXML reçu :",
-        original.substring(0, 1500), error);
-      setStatus("Word a refusé la transformation en images flottantes : les photos " +
-        "restent insérées en ligne (redimensionnées), mais sans déplacement libre.", "error");
+    return updated;
+  }
+
+  function extractInnerBody(ooxml) {
+    var open = ooxml.match(/<w:body[^>]*>/);
+    var close = ooxml.lastIndexOf("</w:body>");
+    if (open && close > open.index) {
+      return ooxml.substring(open.index + open[0].length, close);
     }
+    return null;
+  }
+
+  function wrapGenericBody(inner) {
+    return '<w:body' +
+      ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+      ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"' +
+      ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
+      ' xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"' +
+      ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
+      ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' +
+      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' +
+      ' xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"' +
+      ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"' +
+      ' mc:Ignorable="w14 wp14 a14">' + inner + '</w:body>';
   }
 
   function anchorFromInline(inlineXml, placement, docPrId) {
@@ -513,6 +558,11 @@
       add("createImageBitmap", typeof window.createImageBitmap === "function" ? "oui" : "NON");
       add("File.arrayBuffer", File.prototype.arrayBuffer ? "oui" : "NON");
       add("Photos chargées", photos.length);
+      if (lastFloatingError) add("Transformation flottante", "ÉCHEC — " + lastFloatingError);
+      if (lastFloatingOoxml) {
+        add("Début du OOXML refusé", "\n" +
+          lastFloatingOoxml.substring(0, 900).replace(/</g, "\n<"));
+      }
     } catch (diagError) {
       lines.push("Diagnostic interrompu : " + (diagError.message || diagError));
     }
