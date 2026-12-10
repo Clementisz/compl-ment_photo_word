@@ -1,9 +1,9 @@
 # Insertion photos Word — complément Office.js
 
-Complément Word (volet Office.js) qui insère automatiquement vos photos dans des
-dispositions prédéfinies sur des pages **A4 paysage**, avec un choix automatique du
-modèle selon le nombre de photos et leur orientation (portrait / paysage), pour que
-l'ensemble tienne dans **3 pages A4 maximum**.
+Complément Word (volet Office.js) qui insère automatiquement vos photos sur des
+pages **A4 paysage**, avec un choix automatique du modèle selon le nombre de
+photos et leur orientation (portrait / paysage), en optimisant le placement pour
+minimiser le vide sur chaque page — **sans limite de nombre de pages**.
 
 ## Fonctionnalités
 
@@ -12,7 +12,7 @@ l'ensemble tienne dans **3 pages A4 maximum**.
   entre deux séries.
 - **Qualité maximale, aucune compression** : les fichiers JPEG/PNG sont insérés avec
   leurs octets d'origine, quel que soit le poids du document (une photo de 50 Mo ajoute
-  ~50 Mo au fichier). L'image est simplement affichée à la taille de la cellule, sa
+  ~50 Mo au fichier). L'image est simplement affichée à la taille de sa case, sa
   résolution native reste intacte pour l'impression et les agrandissements.
 - **NEF / NRW (Nikon RAW)** : le raw ne pouvant pas être rendu par Word, le complément
   extrait l'**aperçu JPEG intégré** au NEF (pleine résolution sur la plupart des
@@ -28,27 +28,39 @@ l'ensemble tienne dans **3 pages A4 maximum**.
   | 1 photo pleine page | 1 × 1 | 1 |
   | 2 photos paysage empilées | 2 × 1 | 2 |
   | 2 photos portrait côte à côte | 1 × 2 | 2 |
+  | 3 photos (1 grande + 2) | 2 rangées | 3 |
   | 4 photos | 2 × 2 | 4 |
+  | 5 photos (2 + 3) | 2 rangées | 5 |
   | 6 photos | 2 × 3 | 6 |
   | **8 photos (2 lignes de 4)** | 2 × 4 | 8 |
   | 12 photos | 3 × 4 | 12 |
   | 16 photos | 4 × 4 | 16 |
 
 - **Mode automatique** : répartit les photos en privilégiant
-  1) au plus 3 pages, 2) aucune case vide quand c'est évitable,
-  3) le moins de pages possible, 4) les plus grandes photos possibles.
+  1) aucune case vide quand c'est évitable, 2) le moins de pages possible,
+  3) les plus grandes photos possibles — **nombre de pages illimité**.
   Les portraits vont par paires dans des pages « 2 photos portrait » ; un portrait
   isolé rejoint le lot paysage. Exemples :
   - 8 photos paysage → 1 page « 2 lignes de 4 »
   - 2 portraits → 1 page « 2 photos portrait »
   - 10 photos → 1 page 2×2 + 1 page 2×3
-  - 48 photos → 3 pages de 16 (maximum)
+  - 100 photos → 7 pages, sans case vide
+- **Pèle-mêle 2 pages / 3 pages** : éclate toutes les photos sélectionnées sur
+  exactement 2 ou 3 pages, avec le mélange de tailles qui minimise le vide
+  (s'il n'y a pas assez de place, le complément ajoute automatiquement les pages
+  nécessaires).
+- **Grandes photos (> 10 Mo)** : placées en **grand format (demi-page A4)**
+  (pages « 2 photos paysage empilées ») en mode automatique.
 - **Mode manuel** : un seul modèle pour toutes les photos (l'orientation opposée est
   adaptée à la cellule).
-- Options : mise en page A4 paysage automatique du document, bordures de tableau
-  **invisibles par défaut** (style « Normal Table » ; case à cocher pour des bordures
-  « Grille du tableau »), conservation de l'ordre de sélection.
-- Aperçu du **plan d'insertion** (pages, modèles, tailles de cellules) avant insertion.
+- **Photos flottantes** : chaque image est insérée avec l'habillage **« Derrière le
+  texte »** — elles se déplacent librement à la souris dans Word, et s'aimantent sur
+  une **grille de 5 mm** pour rester alignées. Aucun tableau n'est inséré (donc aucun
+  tableau vide parasite).
+- Options : mise en page A4 paysage automatique du document, conservation de l'ordre
+  de sélection.
+- Aperçu du **plan d'insertion** (pages, modèles, nombre de photos par page) avant
+  insertion.
 
 ## Structure
 
@@ -128,11 +140,13 @@ npm run serve
 
 1. Dans le volet : **Choisir un dossier…** (une série = un dossier) ou
    **Choisir des photos…**.
-2. Vérifiez le **plan d'insertion** (pages, modèles, tailles de cellules) et
-   ajustez : mode **Automatique** (3 pages A4 max) ou **Modèle manuel**
-   (ex. « 8 photos (2 lignes de 4) »).
+2. Vérifiez le **plan d'insertion** (pages, modèles, photos par page) et
+   ajustez : mode **Automatique**, **Pèle-mêle 2 pages**, **Pèle-mêle 3 pages**
+   ou **Modèle manuel** (ex. « 8 photos (2 lignes de 4) »).
 3. Cliquez **Insérer les photos** : le document passe en A4 paysage (option
-   active) et les pages sont créées à la fin du document.
+   active) et les pages sont créées à la fin du document. Les photos sont
+   flottantes (derrière le texte) : déplacez-les librement, elles s'aimantent
+   sur une grille de 5 mm.
 4. **Tout effacer**, puis passez au dossier suivant (un document Word par série :
    enregistrez sous un nouveau nom avant la série suivante).
 
@@ -165,8 +179,9 @@ Compléments > « Charger mon complément » > `manifest.xml`.
   `section.pageSetup` nécessite une version récente de Word. En cas d'échec, le volet
   affiche un avertissement : réglez la mise en page manuellement
   (*Mise en page → Orientation → Paysage*, *Taille → A4*).
-- Les bordures s'appuient sur le style intégré « Grille du tableau » ; sur les très
-  anciennes versions de Word le style peut être ignoré (dégradation silencieuse).
+- Les photos sont transformées d'images en ligne en images flottantes via une
+  réécriture OOXML ; sur une version de Word qui renverrait un OOXML inattendu, le
+  complément laisse les images en ligne (comportement dégradé, signalé en console).
 - EXIF : l'orientation des photos est respectée quand le navigateur applique
   l'orientation EXIF (cas des navigateurs récents) ; sans cela, une photo tournée
   apparaîtrait dans son sens brut.

@@ -2,12 +2,14 @@
 (function () {
   "use strict";
 
-  var MM_TO_PT = 72 / 25.4;
+  var MM_TO_PT = 72 / 25.4;   // points
+  var MM_TO_EMU = 3600;       // DrawingML
   var THUMB_EDGE = 96;
   var MO = 1024 * 1024;
   var RAW_RE = /\.(nef|nrw)$/i;
 
   var photos = [];
+  var docPrSeed = 1000 + Math.floor(Math.random() * 900000);
 
   var els = {};
 
@@ -32,6 +34,7 @@
         "ou vérifiez le serveur local.", "error");
       return;
     }
+
     els.fileInput = document.getElementById("file-input");
     els.folderInput = document.getElementById("folder-input");
     els.photoList = document.getElementById("photo-list");
@@ -46,14 +49,20 @@
     els.planCard = document.getElementById("preview-plan");
     els.planContent = document.getElementById("plan-content");
     els.optLandscape = document.getElementById("opt-landscape");
-    els.optBorder = document.getElementById("opt-border");
     els.optOrder = document.getElementById("opt-order");
+    els.diagnosticButton = document.getElementById("diagnostic-button");
 
-    PhotoLayouts.LAYOUTS.forEach(function (layout) {
-      var option = document.createElement("option");
-      option.value = layout.id;
-      option.textContent = layout.label + " — " + layout.capacity + " photos / page";
-      els.layoutSelect.appendChild(option);
+    var layoutOptions = PhotoLayouts.LAYOUTS.map(function (layout) {
+      return { id: layout.id, label: layout.label + " — " + PhotoLayouts.layoutCapacity(layout) + " photos / page" };
+    }).concat([
+      { id: "pele2", label: "Pèle-mêle sur 2 pages" },
+      { id: "pele3", label: "Pèle-mêle sur 3 pages" }
+    ]);
+    layoutOptions.forEach(function (option) {
+      var element = document.createElement("option");
+      element.value = option.id;
+      element.textContent = option.label;
+      els.layoutSelect.appendChild(element);
     });
     els.layoutSelect.value = "grid8";
 
@@ -68,15 +77,14 @@
       updateUi();
     });
     els.insertButton.addEventListener("click", insertIntoWord);
-    els.diagnosticButton = document.getElementById("diagnostic-button");
-    if (els.diagnosticButton) {
-      els.diagnosticButton.addEventListener("click", runDiagnostics);
-    }
     els.clearButton.addEventListener("click", function () {
       photos = [];
       updateUi();
       setStatus("", "");
     });
+    if (els.diagnosticButton) {
+      els.diagnosticButton.addEventListener("click", runDiagnostics);
+    }
 
     updateUi();
   });
@@ -249,10 +257,12 @@
       img.src = photo.thumb;
       img.alt = photo.name;
       img.title = photo.name + (photo.isPortrait ? " (portrait)" : " (paysage)") +
+        (photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? " [grand format]" : "") +
         (photo.raw ? " [NEF → aperçu JPEG intégré]" : "");
       var badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = photo.isPortrait ? "P" : "L";
+      badge.textContent = photo.isPortrait ? "P" :
+        (photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? "GF" : "L");
       var remove = document.createElement("button");
       remove.className = "remove";
       remove.textContent = "×";
@@ -266,7 +276,7 @@
 
     var portraitCount = photos.filter(function (p) { return p.isPortrait; }).length;
     var rawCount = photos.filter(function (p) { return p.raw; }).length;
-    var totalSource = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0);
+    var largeCount = photos.filter(function (p) { return p.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES; }).length;
     var summary;
     if (photos.length === 0) {
       summary = "Aucune photo sélectionnée.";
@@ -274,7 +284,8 @@
       summary = photos.length + " photo(s) — " + portraitCount + " portrait(s), " +
         (photos.length - portraitCount) + " paysage(s)" +
         (rawCount > 0 ? " dont " + rawCount + " NEF (aperçu JPEG intégré)" : "") +
-        ". Poids total : " + (totalSource / MO).toFixed(1) +
+        (largeCount > 0 ? " dont " + largeCount + " grand(s) format(s) (> 10 Mo, 1/2 page)" : "") +
+        ". Poids total : " + (photos.reduce(function (s, p) { return s + p.sourceBytes; }, 0) / MO).toFixed(1) +
         " Mo — qualité d'origine, aucune compression.";
     }
     els.photoSummary.textContent = summary;
@@ -292,20 +303,14 @@
     }
     els.planCard.classList.remove("hidden");
 
-    var html = "<table><tr><th>Page</th><th>Modèle</th><th>Photos</th><th>Cellule</th></tr>";
+    var html = "<table><tr><th>Page</th><th>Modèle</th><th>Photos</th></tr>";
     plan.pages.forEach(function (page, index) {
-      var cell = PhotoLayouts.cellSize(page.layout);
       html += "<tr><td>" + (index + 1) + "</td><td>" + page.layout.label + "</td><td>" +
-        page.photoIndexes.length + "</td><td>" + cell[0].toFixed(0) + " × " + cell[1].toFixed(0) +
-        " mm</td></tr>";
+        page.photoIndexes.length + "</td></tr>";
     });
     html += "</table>";
-    if (plan.overflow) {
-      html += '<p class="small" style="color:#b42318">⚠ Plus de ' + PhotoLayouts.MAX_PAGES +
-        " pages A4 avec ce nombre de photos.</p>";
-    } else {
-      html += '<p class="small muted">' + plan.pages.length + " page(s) A4 paysage.</p>";
-    }
+    html += '<p class="small muted">' + plan.pages.length + " page(s) A4 paysage — photos flottantes " +
+      "derrière le texte, alignées sur une grille de " + PhotoLayouts.GRID + " mm.</p>";
     els.planContent.innerHTML = html;
   }
 
@@ -317,11 +322,6 @@
   function insertIntoWord() {
     var plan = currentPlan();
     if (!plan || plan.pages.length === 0) return;
-    if (plan.overflow) {
-      setStatus("Trop de photos : le plan dépasse " + PhotoLayouts.MAX_PAGES +
-        " pages A4. Réduisez la sélection ou choisissez un modèle plus dense.", "error");
-      return;
-    }
 
     els.insertButton.disabled = true;
 
@@ -332,7 +332,6 @@
           return Word.run(async function (context) {
             var body = context.document.body;
 
-            var useTables = true;
             for (var pageIndex = 0; pageIndex < plan.pages.length; pageIndex++) {
               var page = plan.pages[pageIndex];
               if (pageIndex > 0) {
@@ -340,30 +339,10 @@
                 breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
               }
               var pagePhotos = page.photoIndexes.map(function (i) { return photos[i]; });
-              try {
-                if (useTables) {
-                  await insertPageTable(context, body, page, pagePhotos);
-                } else {
-                  await insertPageParagraphs(context, body, page, pagePhotos);
-                }
-              } catch (pageError) {
-                if (useTables && /ApiNotFound/i.test(String(pageError && pageError.message))) {
-                  useTables = false;
-                  setStatus("Tableaux indisponibles ici : insertion en mode paragraphes…", "");
-                  await insertPageParagraphs(context, body, page, pagePhotos);
-                } else {
-                  throw pageError;
-                }
-              }
+              setStatus("Insertion page " + (pageIndex + 1) + "/" + plan.pages.length + "…", "");
+              await insertFloatingPage(context, body, page, pagePhotos);
             }
 
-            try {
-              body.insertParagraph("", Word.InsertLocation.end);
-            } catch (scrollError) {
-              console.warn("Paragraphe final impossible : ", scrollError);
-            }
-
-            await context.sync();
             var totalMo = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0) / MO;
             setStatus(plan.pages.length + " page(s) insérée(s) à la fin du document — " +
               photos.length + " photos (" + totalMo.toFixed(1) + " Mo). " +
@@ -377,6 +356,13 @@
         els.insertButton.disabled = false;
         console.error(error);
       });
+  }
+
+  async function prepareBase64s() {
+    for (var i = 0; i < photos.length; i++) {
+      setStatus("Préparation " + (i + 1) + "/" + photos.length + " (" + photos[i].name + ")…", "");
+      photos[i].base64 = await readAsBase64(photos[i].content);
+    }
   }
 
   /* Mise en page A4 paysage dans un Word.run séparé : un échec (version de Word
@@ -401,6 +387,103 @@
     });
   }
 
+  function snapToGrid(value) {
+    return Math.round(value / PhotoLayouts.GRID) * PhotoLayouts.GRID;
+  }
+
+  /* Calcule les positions absolues (mm, page) des photos d'une page. */
+  function planPlacements(page, pagePhotos) {
+    var layout = page.layout;
+    var placements = [];
+    for (var i = 0; i < pagePhotos.length; i++) {
+      var photo = pagePhotos[i];
+      var rect = PhotoLayouts.cellRect(layout, i);
+      var size = PhotoLayouts.fitInCell(rect.w, rect.h, photo.width, photo.height);
+      var x = PhotoLayouts.MARGIN + rect.x + (rect.w - size[0]) / 2;
+      var y = PhotoLayouts.MARGIN + rect.y + (rect.h - size[1]) / 2;
+      x = snapToGrid(x);
+      y = snapToGrid(y);
+      x = Math.min(Math.max(x, PhotoLayouts.MARGIN),
+        PhotoLayouts.PAGE_W - PhotoLayouts.MARGIN - size[0]);
+      y = Math.min(Math.max(y, PhotoLayouts.MARGIN),
+        PhotoLayouts.PAGE_H - PhotoLayouts.MARGIN - size[1]);
+      placements.push({ photo: photo, x: x, y: y, w: size[0], h: size[1] });
+    }
+    return placements;
+  }
+
+  /* Insère une page : images flottantes (habillage derrière le texte), ancrées dans un
+   * paragraphe porteur, positions absolues sur la page. Les images sont d'abord
+   * insérées en ligne (crée les relations d'images), puis leur OOXML est transformé
+   * en ancres positionnées. */
+  async function insertFloatingPage(context, body, page, pagePhotos) {
+    var placements = planPlacements(page, pagePhotos);
+    var anchorParagraph = body.insertParagraph("", Word.InsertLocation.end);
+    for (var q = 0; q < placements.length; q++) {
+      anchorParagraph.insertInlinePictureFromBase64(placements[q].photo.base64, Word.InsertLocation.end);
+    }
+    await context.sync();
+
+    var anchorRange = anchorParagraph.getRange();
+    var ooxmlResult = anchorRange.getOoxml();
+    await context.sync();
+    var original = ooxmlResult.value || "";
+    var inlines = original.match(/<wp:inline[\s\S]*?<\/wp:inline>/g) || [];
+    if (inlines.length !== placements.length) {
+      console.warn("Transformation flottante impossible (" + inlines.length + "/" +
+        placements.length + ") : images laissées en ligne.");
+      return;
+    }
+    var anchors = inlines.map(function (inlineXml, index) {
+      return anchorFromInline(inlineXml, placements[index],
+        docPrSeed + pageIndex * 1000 + index + 1);
+    });
+    anchorRange.insertOoxml(paragraphXml(anchors), Word.InsertLocation.replace);
+    await context.sync();
+  }
+
+  function anchorFromInline(inlineXml, placement, docPrId) {
+    var docPrMatch = inlineXml.match(/<wp:docPr\b[^>]*\/?>/);
+    var docPr = docPrMatch ? docPrMatch[0] : '<wp:docPr id="' + docPrId + '" name="Photo ' + docPrId + '"/>';
+    docPr = docPr
+      .replace(/id="\d+"/, 'id="' + docPrId + '"')
+      .replace(/name="[^"]*"/, 'name="Photo ' + docPrId + '"');
+    var graphicStart = inlineXml.indexOf("<a:graphic");
+    var graphicEnd = inlineXml.indexOf("</a:graphic>");
+    var graphic = graphicStart >= 0 && graphicEnd > graphicStart
+      ? inlineXml.substring(graphicStart, graphicEnd + "</a:graphic>".length)
+      : "";
+    var x = Math.round(placement.x * MM_TO_EMU);
+    var y = Math.round(placement.y * MM_TO_EMU);
+    var cx = Math.round(placement.w * MM_TO_EMU);
+    var cy = Math.round(placement.h * MM_TO_EMU);
+    return '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0"' +
+      ' relativeHeight="' + (251658240 + docPrId) + '" behindDoc="1" locked="0"' +
+      ' layoutInCell="1" allowOverlap="1">' +
+      '<wp:simplePos x="0" y="0"/>' +
+      '<wp:positionH relativeFrom="page"><wp:posOffset>' + x + '</wp:posOffset></wp:positionH>' +
+      '<wp:positionV relativeFrom="page"><wp:posOffset>' + y + '</wp:posOffset></wp:positionV>' +
+      '<wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
+      '<wp:effectExtent l="0" t="0" r="0" b="0"/>' +
+      '<wp:wrapNone/>' +
+      docPr +
+      '<wp:cNvGraphicFramePr/>' +
+      graphic +
+      '</wp:anchor>';
+  }
+
+  function paragraphXml(anchors) {
+    var runs = anchors.map(function (anchor) {
+      return '<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' + anchor + '</w:drawing></w:r>';
+    }).join("");
+    return '<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+      ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
+      ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
+      ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' +
+      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      runs + '</w:p>';
+  }
+
   function runDiagnostics() {
     var lines = [];
     function add(label, value) { lines.push(label + " : " + value); }
@@ -415,143 +498,11 @@
       add("createImageBitmap", typeof window.createImageBitmap === "function" ? "oui" : "NON");
       add("File.arrayBuffer", File.prototype.arrayBuffer ? "oui" : "NON");
       add("Photos chargées", photos.length);
-      var canvas = document.createElement("canvas");
-      canvas.width = 10;
-      canvas.height = 10;
-      canvas.getContext("2d").fillRect(0, 0, 10, 10);
-      try {
-        canvas.toDataURL("image/jpeg");
-        add("canvas.toDataURL", "ok");
-      } catch (canvasError) {
-        add("canvas.toDataURL", "ÉCHEC " + canvasError.message);
-      }
     } catch (diagError) {
       lines.push("Diagnostic interrompu : " + (diagError.message || diagError));
     }
     els.planCard.classList.remove("hidden");
     els.planContent.innerHTML = "<pre style=\"white-space:pre-wrap;margin:0;font-size:12px\">" +
       lines.join("\n") + "</pre>";
-  }
-
-  async function prepareBase64s() {
-    for (var i = 0; i < photos.length; i++) {
-      setStatus("Préparation " + (i + 1) + "/" + photos.length + " (" + photos[i].name + ")…", "");
-      photos[i].base64 = await readAsBase64(photos[i].content);
-    }
-  }
-
-  async function insertPageTable(context, body, page, pagePhotos) {
-    var layout = page.layout;
-    var cell = PhotoLayouts.cellSize(layout);
-    var cellW = cell[0];
-    var cellH = cell[1];
-
-    var values = [];
-    for (var r = 0; r < layout.rows; r++) {
-      var rowValues = [];
-      for (var c = 0; c < layout.cols; c++) rowValues.push("");
-      values.push(rowValues);
-    }
-
-    var table;
-    try {
-      table = body.insertTable(layout.rows, layout.cols, Word.InsertLocation.end, values);
-      table.rows.load("items");
-      await context.sync();
-    } catch (error) {
-      throw new Error("[création du tableau] " + describeError(error));
-    }
-
-    try {
-      table.autoFitBehavior(Word.AutoFitBehavior.fixedSize);
-      for (var r2 = 0; r2 < layout.rows; r2++) {
-        for (var c2 = 0; c2 < layout.cols; c2++) {
-          table.getCell(r2, c2).columnWidth = cellW * MM_TO_PT;
-        }
-      }
-      table.rows.items.forEach(function (row) {
-        row.setHeight(cellH * MM_TO_PT, Word.RowHeightRule.exactly);
-      });
-      await context.sync();
-    } catch (error) {
-      throw new Error("[dimensions] " + describeError(error));
-    }
-
-    try {
-      if (els.optBorder.checked) {
-        table.styleBuiltIn = Word.BuiltInStyleName.tableGrid;
-      } else {
-        for (var br = 0; br < layout.rows; br++) {
-          for (var bc = 0; bc < layout.cols; bc++) {
-            var borderedCell = table.getCell(br, bc);
-            [Word.BorderLocation.top, Word.BorderLocation.left,
-              Word.BorderLocation.bottom, Word.BorderLocation.right]
-              .forEach(function (side) {
-                borderedCell.getBorder(side).type = Word.BorderType.none;
-              });
-          }
-        }
-      }
-      await context.sync();
-    } catch (error) {
-      throw new Error("[bordures] " + describeError(error));
-    }
-
-    for (var index = 0; index < pagePhotos.length; index++) {
-      var photo = pagePhotos[index];
-      var row = Math.floor(index / layout.cols);
-      var col = index % layout.cols;
-      try {
-        var cellBody = table.getCell(row, col).body;
-        var size = PhotoLayouts.fitInCell(
-          cellW - PhotoLayouts.GAP,
-          cellH - PhotoLayouts.GAP,
-          photo.width,
-          photo.height
-        );
-        cellBody.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.replace);
-        cellBody.paragraphs.getFirst().alignment = Word.Alignment.centered;
-        var pictures = cellBody.inlinePictures;
-        pictures.getFirst().width = size[0] * MM_TO_PT;
-        pictures.getFirst().height = size[1] * MM_TO_PT;
-        await context.sync();
-      } catch (error) {
-        throw new Error("[photo " + (index + 1) + " : " + photo.name + "] " + describeError(error));
-      }
-    }
-  }
-
-  /* Secours Word Online : pas de tableau (API indisponible), chaque rangée de la grille
-   * devient un paragraphe centré contenant les photos côte à côte (APIs WordApi 1.1). */
-  async function insertPageParagraphs(context, body, page, pagePhotos) {
-    var layout = page.layout;
-    var cell = PhotoLayouts.cellSize(layout);
-
-    for (var r = 0; r < layout.rows; r++) {
-      body.insertParagraph("", Word.InsertLocation.end).alignment = Word.Alignment.centered;
-      for (var c = 0; c < layout.cols; c++) {
-        var index = r * layout.cols + c;
-        if (index >= pagePhotos.length) break;
-        var photo = pagePhotos[index];
-        var size = PhotoLayouts.fitInCell(
-          cell[0] - PhotoLayouts.GAP,
-          cell[1] - PhotoLayouts.GAP,
-          photo.width,
-          photo.height
-        );
-        var picture = body.insertInlinePictureFromBase64(photo.base64, Word.InsertLocation.end);
-        picture.width = size[0] * MM_TO_PT;
-        picture.height = size[1] * MM_TO_PT;
-      }
-      await context.sync();
-      if (r < layout.rows - 1) {
-        body.insertParagraph("", Word.InsertLocation.end);
-        await context.sync();
-      }
-    }
-  }
-
-  function describeError(error) {
-    return (error && (error.message || error)) || "erreur inconnue";
   }
 })();

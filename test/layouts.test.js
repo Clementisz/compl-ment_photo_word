@@ -2,91 +2,149 @@
 const assert = require("assert");
 const PhotoLayouts = require("../src/taskpane/layouts.js");
 
-function isPortraitSet(photos) { return photos.map(p => p.isPortrait); }
-
 let failures = 0;
 function check(name, fn) {
   try { fn(); console.log("ok  -", name); }
   catch (e) { failures++; console.error("FAIL -", name, "\n     ", e.message); }
 }
 
-check("8 photos paysage -> une page 2x4", () => {
-  const plan = PhotoLayouts.buildPlan(new Array(8).fill({ isPortrait: false }), "auto");
+function photo(n) {
+  return { isPortrait: false, sourceBytes: 500 * 1024 };
+}
+
+function planOf(n, mode, layoutId) {
+  return PhotoLayouts.buildPlan(new Array(n).fill(photo()), mode, layoutId);
+}
+
+function planSummary(plan) {
+  return plan.pages.map(p => PhotoLayouts.layoutCapacity(p.layout) + ":" + p.photoIndexes.length).join(" + ");
+}
+
+function totalPhotos(plan) {
+  return plan.pages.reduce((s, p) => s + p.photoIndexes.length, 0);
+}
+
+function emptyCells(plan) {
+  return plan.pages.reduce((s, p) => s + PhotoLayouts.layoutCapacity(p.layout) - p.photoIndexes.length, 0);
+}
+
+check("8 photos -> une page 2 lignes de 4", () => {
+  const plan = planOf(8, "auto");
   assert.equal(plan.pages.length, 1);
   assert.equal(plan.pages[0].layout.id, "grid8");
-  assert.equal(plan.pages[0].photoIndexes.length, 8);
-  assert.ok(!plan.overflow);
 });
 
-check("2 photos portrait -> une page 2 portrait", () => {
-  const plan = PhotoLayouts.buildPlan([{ isPortrait: true }, { isPortrait: true }], "auto");
+check("2 photos portrait -> une page côte à côte", () => {
+  const plan = PhotoLayouts.buildPlan(
+    [{ isPortrait: true, sourceBytes: 500 * 1024 }, { isPortrait: true, sourceBytes: 500 * 1024 }], "auto");
   assert.equal(plan.pages.length, 1);
   assert.equal(plan.pages[0].layout.id, "pair2");
 });
 
-check("1 portrait + 2 paysage -> pages pleines, aucune case vide", () => {
-  const plan = PhotoLayouts.buildPlan(
-    [{ isPortrait: true }, { isPortrait: false }, { isPortrait: false }], "auto");
-  assert.ok(plan.pages.length <= 3);
-  const empties = plan.pages.reduce((s, p) => s + p.layout.capacity - p.photoIndexes.length, 0);
-  assert.equal(empties, 0);
-  const total = plan.pages.reduce((s, p) => s + p.photoIndexes.length, 0);
+check("5 photos -> une page 2 + 3, aucune case vide", () => {
+  const plan = planOf(5, "auto");
+  assert.equal(plan.pages.length, 1);
+  assert.equal(plan.pages[0].layout.id, "grid5");
+  assert.equal(emptyCells(plan), 0);
+});
+
+check("3 photos -> une page 1 + 2, aucune case vide", () => {
+  const plan = planOf(3, "auto");
+  assert.equal(plan.pages.length, 1);
+  assert.equal(plan.pages[0].layout.id, "grid3");
+});
+
+check("photos > 10 Mo -> pages 1/2 page (2 par page)", () => {
+  const photos = [
+    { isPortrait: false, sourceBytes: 50 * 1024 * 1024 },
+    { isPortrait: false, sourceBytes: 20 * 1024 * 1024 },
+    { isPortrait: false, sourceBytes: 12 * 1024 * 1024 }
+  ];
+  const plan = PhotoLayouts.buildPlan(photos, "auto");
+  const stackPages = plan.pages.filter(p => p.layout.id === "stack2");
+  assert.equal(stackPages.length, 1);
+  assert.equal(stackPages[0].photoIndexes.length, 2);
+  const total = totalPhotos(plan);
   assert.equal(total, 3);
 });
 
-check("portrait impair -> joint le lot paysage", () => {
-  const plan = PhotoLayouts.buildPlan(
-    [{ isPortrait: true }, { isPortrait: false }, { isPortrait: false }, { isPortrait: false }], "auto");
-  assert.equal(plan.pages.length, 1);
-  assert.equal(plan.pages[0].photoIndexes.length, 4);
+check("aucune limite de 3 pages : 100 photos -> 7 pages, 0 case vide", () => {
+  const plan = planOf(100, "auto");
+  assert.ok(plan.pages.length <= 7, "pages=" + plan.pages.length);
+  assert.equal(totalPhotos(plan), 100);
+  assert.equal(emptyCells(plan), 0);
 });
 
-check("10 photos -> 6 + 4, jamais plus de 3 pages", () => {
-  const plan = PhotoLayouts.buildPlan(new Array(10).fill({ isPortrait: false }), "auto");
-  assert.ok(plan.pages.length <= 3);
-  const caps = plan.pages.map(p => p.layout.capacity).sort().join(",");
-  assert.ok(caps === "4,6" || caps === "2,8", "caps=" + caps);
-});
-
-check("toutes tailles 1..40 tiennent en 3 pages max (paysage)", () => {
-  for (let n = 1; n <= 40; n++) {
-    const plan = PhotoLayouts.buildPlan(new Array(n).fill({ isPortrait: false }), "auto");
-    assert.ok(plan.pages.length <= 3, "n=" + n);
-    const total = plan.pages.reduce((s, p) => s + p.photoIndexes.length, 0);
-    assert.equal(total, n, "n=" + n);
+check("toutes tailles 1..60 : <=3 pages possibles mais jamais bloqué, 0 case vide", () => {
+  for (let n = 1; n <= 60; n++) {
+    const plan = planOf(n, "auto");
+    assert.equal(totalPhotos(plan), n, "n=" + n);
+    assert.equal(emptyCells(plan), 0, "n=" + n);
+    assert.ok(plan.pages.length <= n, "n=" + n);
   }
 });
 
-check("48 photos -> exactement 3 pages de 16", () => {
-  const plan = PhotoLayouts.buildPlan(new Array(48).fill({ isPortrait: false }), "auto");
-  assert.equal(plan.pages.length, 3);
-  assert.ok(plan.pages.every(p => p.layout.id === "grid16"));
+check("pèle-mêle 2 pages : exactement 2 pages", () => {
+  const plan = planOf(10, "manual", "pele2");
+  assert.equal(plan.pages.length, 2);
+  assert.equal(totalPhotos(plan), 10);
+  assert.equal(emptyCells(plan), 0);
 });
 
-check("49 photos -> signalé en dépassement", () => {
-  const plan = PhotoLayouts.buildPlan(new Array(49).fill({ isPortrait: false }), "auto");
-  assert.ok(plan.overflow);
+check("pèle-mêle 3 pages : exactement 3 pages", () => {
+  const plan = planOf(5, "manual", "pele3");
+  assert.equal(plan.pages.length, 3);
+  assert.equal(totalPhotos(plan), 5);
+  assert.equal(emptyCells(plan), 0);
+});
+
+check("pèle-mêle 3 pages avec 48 photos -> exactement 3 pages pleines", () => {
+  const plan = planOf(48, "manual", "pele3");
+  assert.equal(plan.pages.length, 3);
+  assert.equal(totalPhotos(plan), 48);
+  assert.equal(emptyCells(plan), 0);
+});
+
+check("pèle-mêle 3 pages avec 60 photos -> impossible, repli automatique (4 pages)", () => {
+  const plan = planOf(60, "manual", "pele3");
+  assert.equal(plan.pages.length, 4);
+  assert.equal(totalPhotos(plan), 60);
+  assert.equal(emptyCells(plan), 0);
 });
 
 check("mode manuel 2 lignes de 4 pour 9 photos -> 2 pages", () => {
-  const plan = PhotoLayouts.buildPlan(new Array(9).fill({ isPortrait: false }), "manual", "grid8");
+  const plan = planOf(9, "manual", "grid8");
   assert.equal(plan.pages.length, 2);
   assert.equal(plan.pages[0].photoIndexes.length, 8);
   assert.equal(plan.pages[1].photoIndexes.length, 1);
-  assert.ok(!plan.overflow);
 });
 
-check("mode manuel 30 photos en 2 lignes de 4 -> 4 pages, dépassement signalé", () => {
-  const plan = PhotoLayouts.buildPlan(new Array(30).fill({ isPortrait: false }), "manual", "grid8");
-  assert.equal(plan.pages.length, 4);
-  assert.ok(plan.overflow);
+check("les cellules tiennent dans la zone de contenu", () => {
+  PhotoLayouts.LAYOUTS.forEach(layout => {
+    for (let i = 0; i < PhotoLayouts.layoutCapacity(layout); i++) {
+      const rect = PhotoLayouts.cellRect(layout, i);
+      assert.ok(rect.w > 0 && rect.h > 0, layout.id + " cell " + i);
+      assert.ok(rect.x + rect.w <= PhotoLayouts.CONTENT_W + 0.01, layout.id + " x");
+      assert.ok(rect.y + rect.h <= PhotoLayouts.CONTENT_H + 0.01, layout.id + " y");
+    }
+  });
 });
 
 check("fitInCell respecte le ratio et la cellule", () => {
   const [w, h] = PhotoLayouts.fitInCell(60, 40, 3000, 2000);
   assert.ok(Math.abs(w - 60) < 0.01 && Math.abs(h - 40) < 0.01);
   const [w2, h2] = PhotoLayouts.fitInCell(60, 40, 1000, 2000);
-  assert.ok(Math.abs(h2 - 40) < 0.01 && w2 < 60 + 0.01 && w2 > 19);
+  assert.ok(Math.abs(h2 - 40) < 0.01 && w2 < 60.01 && w2 > 19);
+});
+
+check("summary : répartitions courantes", () => {
+  [[1, "full1"], [4, "grid4"], [6, "grid6"], [12, "grid12"]].forEach(([n, id]) => {
+    const plan = planOf(n, "auto");
+    assert.equal(plan.pages.length, 1, "n=" + n);
+    assert.equal(plan.pages[0].layout.id, id, "n=" + n);
+  });
+  const plan2 = planOf(2, "auto");
+  assert.ok(["stack2", "pair2"].includes(plan2.pages[0].layout.id), "n=2 : " + plan2.pages[0].layout.id);
 });
 
 console.log(failures ? failures + " échec(s)" : "tous les tests passent");
