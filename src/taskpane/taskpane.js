@@ -446,6 +446,8 @@
     } catch (error) {
       console.warn("Style de tableau non appliqué : ", error);
     }
+    table.columns.load("items");
+    table.rows.load("items");
     await context.sync();
 
     table.columns.items.forEach(function (column) {
