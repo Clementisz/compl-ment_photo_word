@@ -10,6 +10,7 @@
 
   var photos = [];
   var docPrSeed = 1000 + Math.floor(Math.random() * 900000);
+  var floatingSupported = true;
 
   var els = {};
 
@@ -352,7 +353,10 @@
             var totalMo = photos.reduce(function (sum, p) { return sum + p.sourceBytes; }, 0) / MO;
             setStatus(plan.pages.length + " page(s) insérée(s) à la fin du document — " +
               photos.length + " photos (" + totalMo.toFixed(1) + " Mo). " +
-              "Effacez le volet avant la série suivante.", "ok");
+              (floatingSupported
+                ? "Photos flottantes, déplaçables derrière le texte."
+                : "Attention : transformation flottante refusée par Word — photos en ligne.") + " " +
+              "Effacez le volet avant la série suivante.", floatingSupported ? "ok" : "error");
             els.insertButton.disabled = false;
           });
         });
@@ -420,8 +424,10 @@
 
   /* Insère une page : images flottantes (habillage derrière le texte), ancrées dans un
    * paragraphe porteur, positions absolues sur la page. Les images sont d'abord
-   * insérées en ligne (crée les relations d'images), puis leur OOXML est transformé
-   * en ancres positionnées. */
+   * insérées en ligne (crée les relations d'images), puis l'OOXML **renvoyé par Word
+   * lui-même** est transformé en place : <wp:inline> devient <wp:anchor>, ce qui
+   * conserve l'enveloppe et les espaces de noms exacts de Word. Si Word refuse la
+   * transformation, les photos restent en ligne (repli) plutôt que d'échouer. */
   async function insertFloatingPage(context, body, page, pagePhotos, pageIndex) {
     var placements = planPlacements(page, pagePhotos);
     var anchorParagraph = body.insertParagraph("", Word.InsertLocation.end);
@@ -430,6 +436,8 @@
     }
     await context.sync();
 
+    if (!floatingSupported) return;
+
     var anchorRange = anchorParagraph.getRange();
     var ooxmlResult = anchorRange.getOoxml();
     await context.sync();
@@ -437,15 +445,25 @@
     var inlines = original.match(/<wp:inline[\s\S]*?<\/wp:inline>/g) || [];
     if (inlines.length !== placements.length) {
       console.warn("Transformation flottante impossible (" + inlines.length + "/" +
-        placements.length + ") : images laissées en ligne.");
+        placements.length + " images trouvées) : images laissées en ligne.");
       return;
     }
-    var anchors = inlines.map(function (inlineXml, index) {
-      return anchorFromInline(inlineXml, placements[index],
+    var updated = original;
+    for (var index = 0; index < inlines.length; index++) {
+      var anchorXml = anchorFromInline(inlines[index], placements[index],
         docPrSeed + pageIndex * 1000 + index + 1);
-    });
-    anchorRange.insertOoxml(paragraphXml(anchors), Word.InsertLocation.replace);
-    await context.sync();
+      updated = updated.replace(inlines[index], function () { return anchorXml; });
+    }
+    try {
+      anchorRange.insertOoxml(updated, Word.InsertLocation.replace);
+      await context.sync();
+    } catch (error) {
+      floatingSupported = false;
+      console.warn("Transformation flottante refusée par Word. Début du OOXML reçu :",
+        original.substring(0, 1500), error);
+      setStatus("Word a refusé la transformation en images flottantes : les photos " +
+        "restent insérées en ligne (redimensionnées), mais sans déplacement libre.", "error");
+    }
   }
 
   function anchorFromInline(inlineXml, placement, docPrId) {
@@ -454,6 +472,8 @@
     docPr = docPr
       .replace(/id="\d+"/, 'id="' + docPrId + '"')
       .replace(/name="[^"]*"/, 'name="Photo ' + docPrId + '"');
+    var framePrMatch = inlineXml.match(/<wp:cNvGraphicFramePr\b[^>]*(?:\/>|>[\s\S]*?<\/wp:cNvGraphicFramePr>)/);
+    var framePr = framePrMatch ? framePrMatch[0] : "<wp:cNvGraphicFramePr/>";
     var graphicStart = inlineXml.indexOf("<a:graphic");
     var graphicEnd = inlineXml.indexOf("</a:graphic>");
     var graphic = graphicStart >= 0 && graphicEnd > graphicStart
@@ -474,27 +494,9 @@
       '<wp:effectExtent l="0" t="0" r="0" b="0"/>' +
       '<wp:wrapNone/>' +
       docPr +
-      '<wp:cNvGraphicFramePr/>' +
+      framePr +
       graphic +
       '</wp:anchor>';
-  }
-
-  function paragraphXml(anchors) {
-    var runs = anchors.map(function (anchor) {
-      return '<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' + anchor + '</w:drawing></w:r>';
-    }).join("");
-    return '<w:body' +
-      ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
-      ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
-      ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
-      ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' +
-      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' +
-      ' xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"' +
-      ' xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"' +
-      ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"' +
-      ' mc:Ignorable="wp14 a14">' +
-      '<w:p>' + runs + '</w:p>' +
-      '</w:body>';
   }
 
   function runDiagnostics() {
