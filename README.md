@@ -45,8 +45,9 @@ l'ensemble tienne dans **3 pages A4 maximum**.
   - 48 photos → 3 pages de 16 (maximum)
 - **Mode manuel** : un seul modèle pour toutes les photos (l'orientation opposée est
   adaptée à la cellule).
-- Options : mise en page A4 paysage automatique du document, bordures fines
-  (style « Grille du tableau »), conservation de l'ordre de sélection.
+- Options : mise en page A4 paysage automatique du document, bordures de tableau
+  **invisibles par défaut** (style « Normal Table » ; case à cocher pour des bordures
+  « Grille du tableau »), conservation de l'ordre de sélection.
 - Aperçu du **plan d'insertion** (pages, modèles, tailles de cellules) avant insertion.
 
 ## Structure

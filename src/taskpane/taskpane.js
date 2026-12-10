@@ -442,7 +442,7 @@
     try {
       table.styleBuiltIn = els.optBorder.checked
         ? Word.BuiltInStyleName.tableGrid
-        : Word.BuiltInStyleName.noSpacing;
+        : Word.BuiltInStyleName.normalTable;
     } catch (error) {
       console.warn("Style de tableau non appliqué : ", error);
     }
