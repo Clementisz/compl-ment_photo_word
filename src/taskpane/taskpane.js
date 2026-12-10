@@ -261,12 +261,12 @@
       img.src = photo.thumb;
       img.alt = photo.name;
       img.title = photo.name + (photo.isPortrait ? " (portrait)" : " (paysage)") +
-        (photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? " [grand format]" : "") +
+        (photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? " [plus de 10 Mo : demi-page]" : "") +
         (photo.raw ? " [NEF → aperçu JPEG intégré]" : "");
       var badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = photo.isPortrait ? "P" :
-        (photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? "GF" : "L");
+      badge.textContent = photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? "GF" :
+        (photo.isPortrait ? "P" : "H");
       var remove = document.createElement("button");
       remove.className = "remove";
       remove.textContent = "×";
@@ -449,7 +449,7 @@
   }
 
   function anchorFromInline(inlineXml, placement, docPrId) {
-    var docPrMatch = inlineXml.match(/<wp:docPr\b[^>]*\/?>/);
+    var docPrMatch = inlineXml.match(/<wp:docPr\b[^>]*(?:\/>|>[\s\S]*?<\/wp:docPr>)/);
     var docPr = docPrMatch ? docPrMatch[0] : '<wp:docPr id="' + docPrId + '" name="Photo ' + docPrId + '"/>';
     docPr = docPr
       .replace(/id="\d+"/, 'id="' + docPrId + '"')
@@ -463,6 +463,7 @@
     var y = Math.round(placement.y * MM_TO_EMU);
     var cx = Math.round(placement.w * MM_TO_EMU);
     var cy = Math.round(placement.h * MM_TO_EMU);
+    graphic = graphic.replace(/(<a:ext cx=")\d+(" cy=")\d+("\/>)/, "$1" + cx + "$2" + cy + "$3");
     return '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0"' +
       ' relativeHeight="' + (251658240 + docPrId) + '" behindDoc="1" locked="0"' +
       ' layoutInCell="1" allowOverlap="1">' +
@@ -482,12 +483,18 @@
     var runs = anchors.map(function (anchor) {
       return '<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' + anchor + '</w:drawing></w:r>';
     }).join("");
-    return '<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+    return '<w:body' +
+      ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
       ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
       ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
       ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' +
-      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-      runs + '</w:p>';
+      ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' +
+      ' xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"' +
+      ' xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"' +
+      ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"' +
+      ' mc:Ignorable="wp14 a14">' +
+      '<w:p>' + runs + '</w:p>' +
+      '</w:body>';
   }
 
   function runDiagnostics() {
