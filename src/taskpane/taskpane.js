@@ -342,6 +342,10 @@
               if (pageIndex > 0) {
                 var breakParagraph = body.insertParagraph("", Word.InsertLocation.end);
                 breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
+                breakParagraph.font.size = 2;
+                breakParagraph.spaceBefore = 0;
+                breakParagraph.spaceAfter = 0;
+                breakParagraph.lineSpacing = 12;
               }
               setStatus("Insertion page " + (pageIndex + 1) + "/" + plan.pages.length + "…", "");
               await insertInlinePage(context, body, page);
@@ -404,6 +408,9 @@
       var rowH = row.h * PhotoLayouts.CONTENT_H;
       var paragraph = body.insertParagraph("", Word.InsertLocation.end);
       paragraph.alignment = Word.Alignment.centered;
+      paragraph.lineSpacing = 12;
+      paragraph.spaceBefore = 0;
+      paragraph.spaceAfter = 0;
       var maxH = 0;
       for (var c = 0; c < row.cells.length; c++) {
         var photo = photos[page.photoIndexes[cellIndex]];
@@ -418,7 +425,7 @@
           paragraph.insertText("  ", Word.InsertLocation.end);
         }
       }
-      var leftover = Math.max(0, (rowH - maxH) / 2 - 1);
+      var leftover = Math.max(0, (rowH - maxH) / 2 - 2);
       paragraph.spaceBefore = leftover * MM_TO_PT;
       paragraph.spaceAfter = leftover * MM_TO_PT;
     }

@@ -10,7 +10,7 @@
   // A4 paysage en mm
   var PAGE_W = 297;
   var PAGE_H = 210;
-  var MARGIN = 10;          // marges étroites
+  var MARGIN = 15;          // marge intérieure (mm) : espace de respiration autour des photos
   var GAP = 3;              // espace entre photos
   var GRID = 5;             // grille magnétique (mm)
   var CONTENT_W = PAGE_W - 2 * MARGIN;
