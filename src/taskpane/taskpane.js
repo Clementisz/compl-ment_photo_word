@@ -434,7 +434,9 @@
 
     var values = [];
     for (var r = 0; r < layout.rows; r++) {
-      for (var c = 0; c < layout.cols; c++) values.push("");
+      var rowValues = [];
+      for (var c = 0; c < layout.cols; c++) rowValues.push("");
+      values.push(rowValues);
     }
     var table = body.insertTable(layout.rows, layout.cols, Word.InsertLocation.end, values);
     try {
