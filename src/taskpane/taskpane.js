@@ -343,10 +343,9 @@
             }
 
             try {
-              var endParagraph = body.insertParagraph("", Word.InsertLocation.end);
-              endParagraph.getRange().select();
+              body.insertParagraph("", Word.InsertLocation.end);
             } catch (scrollError) {
-              console.warn("Déplacement vers le contenu impossible : ", scrollError);
+              console.warn("Paragraphe final impossible : ", scrollError);
             }
 
             await context.sync();
@@ -442,7 +441,6 @@
     var table;
     try {
       table = body.insertTable(layout.rows, layout.cols, Word.InsertLocation.end, values);
-      table.columns.load("items");
       table.rows.load("items");
       await context.sync();
     } catch (error) {
@@ -450,9 +448,12 @@
     }
 
     try {
-      table.columns.items.forEach(function (column) {
-        column.width = cellW * MM_TO_PT;
-      });
+      table.autoFitBehavior(Word.AutoFitBehavior.fixedSize);
+      for (var r2 = 0; r2 < layout.rows; r2++) {
+        for (var c2 = 0; c2 < layout.cols; c2++) {
+          table.getCell(r2, c2).columnWidth = cellW * MM_TO_PT;
+        }
+      }
       table.rows.items.forEach(function (row) {
         row.setHeight(cellH * MM_TO_PT, Word.RowHeightRule.exactly);
       });
