@@ -199,5 +199,38 @@ check("disposition perso : portraits dans les cases P, paysages dans les cases H
   assert.equal(plan9.pages[1].photoIndexes.length, 2);
 });
 
+check("pele : les photos > 10 Mo vont dans les cases demi-page", () => {
+  const big = { isPortrait: false, sourceBytes: 12 * 1024 * 1024 };
+  const small = { isPortrait: false, sourceBytes: 500 * 1024 };
+  const photos = [big, big].concat(new Array(9).fill(small));
+  const plan = PhotoLayouts.buildPlan(photos, "manual", "pele3");
+  assert.ok(plan.pages.length <= 3, "3 pages : " + plan.pages.length);
+  // chaque photo > 10 Mo doit être dans une case d'au moins 35 % de la zone de contenu
+  plan.pages.forEach(page => {
+    page.photoIndexes.forEach((photoIdx, cell) => {
+      if (photos[photoIdx].sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES) {
+        const rect = PhotoLayouts.cellRect(page.layout, cell);
+        const ratio = (rect.w * rect.h) / (PhotoLayouts.CONTENT_W * PhotoLayouts.CONTENT_H);
+        assert.ok(ratio >= 0.35, "photo > 10 Mo dans une case de ratio " + ratio.toFixed(2));
+      }
+    });
+  });
+});
+
+check("motifs de libellés : P/L pour les perso, nombres pour les standards", () => {
+  const byId = id => PhotoLayouts.LAYOUTS.find(l => l.id === id);
+  assert.equal(PhotoLayouts.layoutPattern(byId("c_alt4")), "P+L / L+P");
+  assert.equal(PhotoLayouts.layoutPattern(byId("c_mix8")), "P+P+P / L+L / P+P+P");
+  assert.equal(PhotoLayouts.layoutPattern(byId("grid4")), "2 / 2");
+  assert.equal(PhotoLayouts.layoutPattern(byId("grid8")), "4 / 4");
+});
+
+check("marges : 2 cm gauche/droite, 1 cm haut/bas", () => {
+  assert.equal(PhotoLayouts.MARGIN_LR, 20);
+  assert.equal(PhotoLayouts.MARGIN_TB, 10);
+  assert.equal(PhotoLayouts.CONTENT_W, 297 - 40);
+  assert.equal(PhotoLayouts.CONTENT_H, 210 - 20);
+});
+
 console.log(failures ? failures + " échec(s)" : "tous les tests passent");
 process.exit(failures ? 1 : 0);

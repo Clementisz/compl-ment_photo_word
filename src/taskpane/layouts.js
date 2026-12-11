@@ -7,15 +7,17 @@
 (function (global) {
   "use strict";
 
-  // A4 paysage en mm
+  // A4 paysage en mm — marges : gauche/droite 2 cm, haut/bas 1 cm
   var PAGE_W = 297;
   var PAGE_H = 210;
-  var MARGIN = 15;          // marge intérieure (mm) : espace de respiration autour des photos
+  var MARGIN_LR = 20;       // marges gauche et droite (mm)
+  var MARGIN_TB = 10;       // marges haute et basse (mm)
   var GAP = 3;              // espace entre photos
   var GRID = 5;             // grille magnétique (mm)
-  var CONTENT_W = PAGE_W - 2 * MARGIN;
-  var CONTENT_H = PAGE_H - 2 * MARGIN;
+  var CONTENT_W = PAGE_W - 2 * MARGIN_LR;
+  var CONTENT_H = PAGE_H - 2 * MARGIN_TB;
   var LARGE_PHOTO_BYTES = 10 * 1024 * 1024; // > 10 Mo : grand format 1/2 page
+  var BIG_CELL_RATIO = 0.35; // case « demi-page » : ≥ 35 % de la zone de contenu
 
   function uniformGrid(nRows, nCols) {
     var out = [];
@@ -78,6 +80,35 @@
     return layout.rows.some(function (row) {
       return row.cells.some(function (cell) { return cellOrient(cell) !== null; });
     });
+  }
+
+  /* Motif d'un modèle pour les libellés : lettres P/L par case pour les modèles à
+   * orientation imposée ("P+L / L+P"), nombre de photos par ligne sinon ("4+4"). */
+  function layoutPattern(layout) {
+    return layout.rows.map(function (row) {
+      var hasOrient = row.cells.some(function (cell) { return cellOrient(cell) !== null; });
+      if (hasOrient) {
+        return row.cells.map(function (cell) {
+          return cellOrient(cell) === "P" ? "P" : "L";
+        }).join("+");
+      }
+      return String(row.cells.length);
+    }).join(" / ");
+  }
+
+  /* Surface (mm²) de la case d'index donné (rectangle brut, sans orientation photo). */
+  function cellArea(layout, index) {
+    var rect = cellRect(layout, index);
+    return rect ? rect.w * rect.h : 0;
+  }
+
+  /* Nombre de cases « demi-page » (≥ BIG_CELL_RATIO de la zone de contenu). */
+  function bigCellSlots(layout) {
+    var n = 0;
+    for (var i = 0; i < layoutCapacity(layout); i++) {
+      if (cellArea(layout, i) >= BIG_CELL_RATIO * CONTENT_W * CONTENT_H) n++;
+    }
+    return n;
   }
 
   function layoutById(id) {
@@ -177,21 +208,25 @@
     return dp[count].pages;
   }
 
-  /* Répartition sur exactement k pages (pèle-mêle) : minimise les cases vides puis
-   * maximise la surface des photos. Retourne null si count dépasse la capacité. */
-  function choosePagesExact(count, k) {
+  /* Répartition sur exactement k pages (pèle-mêle) : minimise les cases vides, puis
+   * le nombre de photos > 10 Mo sans case demi-page, puis maximise la surface.
+   * Retourne null si count dépasse la capacité. */
+  function choosePagesExact(count, k, largesCount) {
     if (count <= 0 || k <= 0) return null;
     var best = null;
     function evaluate(pages, capsSum) {
       var empties = capsSum - count;
       var remaining = count;
       var area = 0;
+      var slots = 0;
       for (var j = 0; j < pages.length; j++) {
         var used = Math.min(layoutCapacity(pages[j]), remaining);
         remaining -= used;
         area += fittedArea(pages[j], false) * used;
+        slots += bigCellSlots(pages[j]);
       }
-      var score = [empties, -Math.round(area / count)];
+      var misfits = Math.max(0, (largesCount || 0) - slots);
+      var score = [empties, misfits, -Math.round(area / count)];
       if (!best || compareScores(score, best.score) < 0) {
         best = { pages: pages.slice(), score: score };
       }
@@ -261,6 +296,47 @@
     return pages;
   }
 
+  /* Construit les pages du pèle-mêle en respectant la règle du grand format :
+   * chaque page reçoit au plus autant de photos > 10 Mo qu'elle a de cases
+   * demi-page (≥ BIG_CELL_RATIO de la zone de contenu), placées dans ces cases ;
+   * les autres photos remplissent le reste, dans l'ordre. */
+  function pelePages(layouts, photos, indexes) {
+    var remaining = indexes.slice();
+    var pages = [];
+    layouts.forEach(function (layout) {
+      if (remaining.length === 0) return;
+      var cap = layoutCapacity(layout);
+      var bigCells = [];
+      for (var i = 0; i < cap; i++) {
+        if (cellArea(layout, i) >= BIG_CELL_RATIO * CONTENT_W * CONTENT_H) bigCells.push(i);
+      }
+      bigCells.sort(function (a, b) { return cellArea(layout, b) - cellArea(layout, a); });
+      var take = Math.min(cap, remaining.length);
+      var larges = remaining.filter(function (i) { return photos[i].sourceBytes > LARGE_PHOTO_BYTES; });
+      var smalls = remaining.filter(function (i) { return photos[i].sourceBytes <= LARGE_PHOTO_BYTES; });
+      var nLarges = Math.min(bigCells.length, larges.length, take);
+      var chosenLarges = larges.slice(0, nLarges);
+      var chosenRest = smalls.slice(0, take - nLarges);
+      if (chosenRest.length < take - nLarges) {
+        chosenRest = chosenRest.concat(larges.slice(nLarges,
+          nLarges + (take - nLarges - chosenRest.length)));
+      }
+      var chosen = chosenLarges.concat(chosenRest);
+      chosen.forEach(function (i) { remaining.splice(remaining.indexOf(i), 1); });
+      var assigned = new Array(cap);
+      chosenLarges.forEach(function (i, k) { assigned[bigCells[k]] = i; });
+      var rest = chosenRest.slice();
+      for (var c = 0; c < cap; c++) {
+        if (assigned[c] === undefined && rest.length > 0) assigned[c] = rest.shift();
+      }
+      pages.push({
+        layout: layout,
+        photoIndexes: assigned.filter(function (v) { return v !== undefined; })
+      });
+    });
+    return pages;
+  }
+
   /* Plan complet pour une liste de photos [{isPortrait, sourceBytes}].
    * - automatique : photos > 10 Mo en pages 1/2 page (2 par page) sauf si
    *   options.largeAsHalfPage est false, portraits par paires en pages
@@ -275,8 +351,13 @@
     if (mode === "manual") {
       if (manualLayoutId === "pele2" || manualLayoutId === "pele3") {
         var k = manualLayoutId === "pele2" ? 2 : 3;
-        var layouts = choosePagesExact(photos.length, k);
-        if (layouts) return { pages: pagesFromLayouts(layouts, indexes) };
+        var largesCount = indexes.filter(function (i) {
+          return photos[i].sourceBytes > LARGE_PHOTO_BYTES;
+        }).length;
+        var layouts = choosePagesExact(photos.length, k, largesCount);
+        if (layouts) {
+          return { pages: pelePages(layouts, photos, indexes) };
+        }
         // capacité insuffisante : retombe sur l'automatique
       } else {
         var layout = layoutById(manualLayoutId) || LAYOUTS[4];
@@ -308,7 +389,9 @@
   var api = {
     PAGE_W: PAGE_W,
     PAGE_H: PAGE_H,
-    MARGIN: MARGIN,
+    MARGIN: MARGIN_LR,
+    MARGIN_LR: MARGIN_LR,
+    MARGIN_TB: MARGIN_TB,
     GAP: GAP,
     GRID: GRID,
     CONTENT_W: CONTENT_W,
@@ -317,6 +400,8 @@
     LAYOUTS: LAYOUTS,
     layoutById: layoutById,
     layoutCapacity: layoutCapacity,
+    layoutHasOrient: layoutHasOrient,
+    layoutPattern: layoutPattern,
     cellRect: cellRect,
     fittedArea: fittedArea,
     fitInCell: fitInCell,

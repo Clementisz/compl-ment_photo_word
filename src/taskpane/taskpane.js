@@ -53,10 +53,15 @@
     els.diagnosticButton = document.getElementById("diagnostic-button");
 
     var layoutOptions = PhotoLayouts.LAYOUTS.map(function (layout) {
-      return { id: layout.id, label: layout.label + " — " + PhotoLayouts.layoutCapacity(layout) + " photos / page" };
+      var n = PhotoLayouts.layoutCapacity(layout);
+      var prefix = PhotoLayouts.layoutHasOrient(layout) ? "p" : "a";
+      return {
+        id: layout.id,
+        label: prefix + ". " + n + " photos : " + PhotoLayouts.layoutPattern(layout)
+      };
     }).concat([
-      { id: "pele2", label: "Pèle-mêle sur 2 pages" },
-      { id: "pele3", label: "Pèle-mêle sur 3 pages" }
+      { id: "pele2", label: "a. pèle-mêle sur 2 pages" },
+      { id: "pele3", label: "a. pèle-mêle sur 3 pages" }
     ]);
     layoutOptions.forEach(function (option) {
       var element = document.createElement("option");
@@ -154,7 +159,7 @@
           content: info.content,
           width: info.width,
           height: info.height,
-          isPortrait: info.height > info.width,
+          isPortrait: info.height >= info.width,
           thumb: info.thumb,
           order: photos.length
         });
@@ -276,8 +281,9 @@
         (photo.raw ? " [NEF → aperçu JPEG intégré]" : "");
       var badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES ? "GF" :
-        (photo.isPortrait ? "P" : "H");
+      badge.textContent = photo.sourceBytes > PhotoLayouts.LARGE_PHOTO_BYTES
+        ? (photo.isPortrait ? "GF-P" : "GF-L")
+        : (photo.isPortrait ? "P" : "L");
       var remove = document.createElement("button");
       remove.className = "remove";
       remove.textContent = "×";
@@ -397,10 +403,10 @@
       setup.orientation = Word.PageOrientation.landscape;
       setup.width = PhotoLayouts.PAGE_W * MM_TO_PT;
       setup.height = PhotoLayouts.PAGE_H * MM_TO_PT;
-      setup.leftMargin = PhotoLayouts.MARGIN * MM_TO_PT;
-      setup.rightMargin = PhotoLayouts.MARGIN * MM_TO_PT;
-      setup.topMargin = PhotoLayouts.MARGIN * MM_TO_PT;
-      setup.bottomMargin = PhotoLayouts.MARGIN * MM_TO_PT;
+      setup.leftMargin = PhotoLayouts.MARGIN_LR * MM_TO_PT;
+      setup.rightMargin = PhotoLayouts.MARGIN_LR * MM_TO_PT;
+      setup.topMargin = PhotoLayouts.MARGIN_TB * MM_TO_PT;
+      setup.bottomMargin = PhotoLayouts.MARGIN_TB * MM_TO_PT;
       return context.sync();
     }).catch(function (error) {
       console.warn("Mise en page A4 paysage non appliquée : ", error);

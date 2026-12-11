@@ -21,7 +21,8 @@ minimiser le vide sur chaque page — **sans limite de nombre de pages**.
   alors en JPEG côté boîtier/logiciel. Une conversion préalable NEF → JPEG reste
   recommandée pour une qualité optimale.
 - Détection automatique de l'orientation de chaque photo.
-- **Modèles de page A4 paysage** (marges 10 mm) :
+- **Modèles de page A4 paysage** (marges : 2 cm gauche/droite, 1 cm haut/bas ;
+  les photos occupent le maximum de hauteur et sont centrées verticalement) :
 
   | Modèle | Grille | Capacité |
   |---|---|---|
@@ -50,11 +51,15 @@ minimiser le vide sur chaque page — **sans limite de nombre de pages**.
   (s'il n'y a pas assez de place, le complément ajoute automatiquement les pages
   nécessaires).
 - **Grandes photos (> 10 Mo)** : placées en **grand format (demi-page A4)**
-  (pages « 2 photos paysage empilées ») en mode automatique.
+  (pages « 2 photos paysage empilées ») en mode automatique, et dans les cases
+  demi-page en pèle-mêle. Dans le volet, badges **GF-P** / **GF-L** (grand format
+  portrait/paysage), **P** (portrait, carrés compris), **L** (paysage).
 - **Mode manuel** : un seul modèle pour toutes les photos (l'orientation opposée est
-  adaptée à la cellule). Les modèles « **Perso :** … » imposent en plus l'orientation
-  de chaque case : les portraits vont dans les cases P, les paysages dans les cases H,
-  les photos en trop remplissent les cases libres. Dispositions fournies :
+  adaptée à la cellule). Dans la liste, les modèles standards sont préfixés **« a. »**
+  (motif = photos par ligne, ex. « a. 4 photos : 2 / 2 ») et les modèles à orientation
+  imposée **« p. »** (motif P/L par case, ex. « p. 4 photos : P+L / L+P ») ; les
+  portraits vont dans les cases P, les paysages dans les cases L, les photos en trop
+  remplissent les cases libres. Dispositions perso fournies :
   portrait+paysage / paysage+portrait · 4 paysages (2+2) · 3 portraits ·
   9 paysages (3×3) · 3 portraits / 2 paysages / 3 portraits ·
   2 paysages / 1 paysage / 2 paysages.
