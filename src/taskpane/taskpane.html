@@ -85,16 +85,39 @@
 
     <section class="card">
       <h2>Outils du document</h2>
-      <p class="muted small">Agissent sur toutes les images en ligne du document,
-      après insertion.</p>
-      <div class="tools-grid">
-        <button id="tool-same-height" type="button">Même hauteur (sur la plus petite)</button>
-        <button id="tool-same-width" type="button">Même largeur (sur la plus petite)</button>
-        <button id="tool-uniform" type="button">Taille identique (sur la plus petite)</button>
-        <button id="tool-align-left" type="button">Aligner à gauche</button>
-        <button id="tool-align-center" type="button">Aligner au centre</button>
-        <button id="tool-align-right" type="button">Aligner à droite</button>
-        <button id="tool-even-space" type="button">Espacer équitablement</button>
+      <div class="field">
+        <label for="tool-page">Appliquer à</label>
+        <select id="tool-page"><option value="all">Toutes les pages</option></select>
+      </div>
+      <div class="tools-group">
+        <h3>A — Redimensionnement (proportionnel)</h3>
+        <div class="tools-grid">
+          <button id="tool-h-min" type="button">Même hauteur (sur la plus petite)</button>
+          <button id="tool-h-max" type="button">Même hauteur (sur la plus grande)</button>
+          <button id="tool-w-min" type="button">Même largeur (sur la plus petite)</button>
+          <button id="tool-w-max" type="button">Même largeur (sur la plus grande)</button>
+          <button id="tool-uni-min" type="button">Taille identique (sur la plus petite)</button>
+          <button id="tool-uni-max" type="button">Taille identique (sur la plus grande)</button>
+        </div>
+      </div>
+      <div class="tools-group">
+        <h3>B — Positionnement</h3>
+        <div class="tools-grid">
+          <button id="tool-align-left" type="button">Aligner le bord gauche à gauche</button>
+          <button id="tool-align-center" type="button">Aligner le centre au centre</button>
+          <button id="tool-align-right" type="button">Aligner le bord droit à droite</button>
+          <button id="tool-valign-top" type="button">Aligner le bord haut en haut</button>
+          <button id="tool-valign-bottom" type="button">Aligner le bord bas en bas</button>
+          <button id="tool-even-h" type="button">Espacer équitablement (largeur)</button>
+          <button id="tool-even-v" type="button">Espacer équitablement (haut et bas)</button>
+        </div>
+      </div>
+      <div class="tools-group">
+        <h3>C — Réorganisation</h3>
+        <button id="tool-reorganize" type="button">Réorganiser la page (modèle sélectionné)</button>
+        <p class="muted small">Reconstruit la page choisie dans « Appliquer à » avec le
+        modèle affiché dans la liste (choisissez d'abord la page, puis le modèle,
+        puis ce bouton).</p>
       </div>
     </section>
 

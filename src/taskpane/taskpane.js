@@ -91,18 +91,27 @@
     if (els.diagnosticButton) {
       els.diagnosticButton.addEventListener("click", runDiagnostics);
     }
+    els.toolPage = document.getElementById("tool-page");
     [
-      ["tool-same-height", function () { toolUniform("height"); }],
-      ["tool-same-width", function () { toolUniform("width"); }],
-      ["tool-uniform", function () { toolUniform("uniform"); }],
+      ["tool-h-min", function () { toolUniform("h-min"); }],
+      ["tool-h-max", function () { toolUniform("h-max"); }],
+      ["tool-w-min", function () { toolUniform("w-min"); }],
+      ["tool-w-max", function () { toolUniform("w-max"); }],
+      ["tool-uni-min", function () { toolUniform("uni-min"); }],
+      ["tool-uni-max", function () { toolUniform("uni-max"); }],
       ["tool-align-left", function () { toolAlign("left"); }],
       ["tool-align-center", function () { toolAlign("center"); }],
       ["tool-align-right", function () { toolAlign("right"); }],
-      ["tool-even-space", toolEvenSpacing]
+      ["tool-valign-top", function () { toolVAlign("top"); }],
+      ["tool-valign-bottom", function () { toolVAlign("bottom"); }],
+      ["tool-even-h", toolEvenSpacing],
+      ["tool-even-v", function () { toolVAlign("even"); }],
+      ["tool-reorganize", toolReorganize]
     ].forEach(function (pair) {
       var button = document.getElementById(pair[0]);
       if (button) button.addEventListener("click", pair[1]);
     });
+    refreshPageSelector();
 
     updateUi();
   });
@@ -362,9 +371,11 @@
                 var breakParagraph = body.insertParagraph("", Word.InsertLocation.end);
                 breakParagraph.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
                 breakParagraph.font.size = 2;
+                breakParagraph.font.color = "FFFFFF";
                 breakParagraph.spaceBefore = 0;
                 breakParagraph.spaceAfter = 0;
                 breakParagraph.lineSpacing = 12;
+                breakParagraph.insertText("\u00A0" + (pageIndex + 1), Word.InsertLocation.end);
               }
               setStatus("Insertion page " + (pageIndex + 1) + "/" + plan.pages.length + "…", "");
               await insertInlinePage(context, body, page);
@@ -375,6 +386,7 @@
               photos.length + " photos (" + totalMo.toFixed(1) + " Mo). " +
               "Pour déplacer une photo librement : clic droit > Habillage du texte > " +
               "Derrière le texte. Effacez le volet avant la série suivante.", "ok");
+            refreshPageSelector();
             els.insertButton.disabled = false;
           });
         });
@@ -421,92 +433,196 @@
     return Math.max(1, Math.min(100, Math.round(gapMm / SPACE_MM)));
   }
 
+  /* Crée un paragraphe de rangée : images côte à côte (espacement calculé),
+   * centré, interligne simple, espace vertical restant réparti haut/bas.
+   * createPara() retourne un nouveau paragraphe inséré au bon endroit. */
+  function addRowParagraph(createPara, sizes, gapMm, rowH) {
+    var paragraph = createPara();
+    paragraph.alignment = Word.Alignment.centered;
+    paragraph.lineSpacing = 12;
+    paragraph.spaceBefore = 0;
+    paragraph.spaceAfter = 0;
+    var maxH = 0;
+    var sumW = 0;
+    sizes.forEach(function (s) {
+      if (s.h > maxH) maxH = s.h;
+      sumW += s.w;
+    });
+    var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
+    sizes.forEach(function (s, i) {
+      var picture = paragraph.insertInlinePictureFromBase64(s.base64, Word.InsertLocation.end);
+      picture.width = s.w * MM_TO_PT;
+      picture.height = s.h * MM_TO_PT;
+      if (i < sizes.length - 1) {
+        paragraph.insertText(spacer, Word.InsertLocation.end);
+      }
+    });
+    var leftover = Math.max(0, (rowH - maxH) / 2 - 2);
+    paragraph.spaceBefore = leftover * MM_TO_PT;
+    paragraph.spaceAfter = leftover * MM_TO_PT;
+    return paragraph;
+  }
+
+  /* Tailles (mm) des photos d'une page du plan, dans l'ordre des cases. */
+  function pageSizes(layout, photoIndexes, photoDims) {
+    var sizes = [];
+    for (var i = 0; i < photoIndexes.length; i++) {
+      var rect = PhotoLayouts.cellRect(layout, i);
+      var dims = photoDims[photoIndexes[i]];
+      var size = PhotoLayouts.fitInCell(rect.w, rect.h, dims.width, dims.height);
+      sizes.push({ base64: dims.base64, w: size[0], h: size[1] });
+    }
+    return sizes;
+  }
+
+  function rowGapMm(sizes) {
+    if (sizes.length < 2) return 0;
+    var sumW = sizes.reduce(function (s, size) { return s + size.w; }, 0);
+    return Math.max(0, (PhotoLayouts.CONTENT_W - sumW) / (sizes.length - 1));
+  }
+
   /* Insère une page : une rangée = un paragraphe centré contenant les photos côte à
    * côte, chacune redimensionnée exactement à sa case du plan, avec un espacement
    * équitable entre elles. L'espace vertical restant de la rangée est réparti
    * au-dessus/en-dessous (espacements en points) pour respecter la géométrie du plan. */
   async function insertInlinePage(context, body, page) {
     var layout = page.layout;
-    var cellIndex = 0;
+    var dims = photos.map(function (p) {
+      return { base64: p.base64, width: p.width, height: p.height };
+    });
     for (var r = 0; r < layout.rows.length; r++) {
       var row = layout.rows[r];
-      var rowH = row.h * PhotoLayouts.CONTENT_H;
-      var sizes = [];
-      var sumW = 0;
-      var maxH = 0;
-      for (var c = 0; c < row.cells.length; c++) {
-        var photo = photos[page.photoIndexes[cellIndex]];
-        var rect = PhotoLayouts.cellRect(layout, cellIndex);
-        cellIndex++;
-        var size = PhotoLayouts.fitInCell(rect.w, rect.h, photo.width, photo.height);
-        sizes.push({ photo: photo, w: size[0], h: size[1] });
-        sumW += size[0];
-        if (size[1] > maxH) maxH = size[1];
-      }
-      var paragraph = body.insertParagraph("", Word.InsertLocation.end);
-      paragraph.alignment = Word.Alignment.centered;
-      paragraph.lineSpacing = 12;
-      paragraph.spaceBefore = 0;
-      paragraph.spaceAfter = 0;
-      var gapMm = sizes.length > 1
-        ? Math.max(0, (PhotoLayouts.CONTENT_W - sumW) / (sizes.length - 1))
-        : 0;
-      var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
-      for (var s = 0; s < sizes.length; s++) {
-        var picture = paragraph.insertInlinePictureFromBase64(sizes[s].photo.base64, Word.InsertLocation.end);
-        picture.width = sizes[s].w * MM_TO_PT;
-        picture.height = sizes[s].h * MM_TO_PT;
-        if (s < sizes.length - 1) {
-          paragraph.insertText(spacer, Word.InsertLocation.end);
-        }
-      }
-      var leftover = Math.max(0, (rowH - maxH) / 2 - 2);
-      paragraph.spaceBefore = leftover * MM_TO_PT;
-      paragraph.spaceAfter = leftover * MM_TO_PT;
+      var offset = layout.rows.slice(0, r).reduce(function (s, prev) { return s + prev.cells.length; }, 0);
+      var sizes = pageSizes(layout, page.photoIndexes.slice(offset, offset + row.cells.length), dims);
+      addRowParagraph(function () {
+        return body.insertParagraph("", Word.InsertLocation.end);
+      }, sizes, rowGapMm(sizes), row.h * PhotoLayouts.CONTENT_H);
     }
     await context.sync();
   }
 
-  /* Redimensionnement groupé proportionnel de toutes les images du document.
-   * - "height"  : même hauteur, sur la plus petite (réduction uniquement) ;
-   * - "width"   : même largeur, sur la plus petite ;
-   * - "uniform" : toutes dans le rectangle de la plus petite (échelle adaptée). */
-  function toolUniform(mode) {
-    Word.run(function (context) {
-      var pics = context.document.body.inlinePictures;
-      pics.load("items/width,items/height");
-      return context.sync().then(function () {
-        var items = pics.items;
-        if (items.length === 0) {
-          setStatus("Aucune image dans le document.", "error");
+  /* Découpage du document en pages : les sauts de page insérés par le complément
+   * portent un marqueur invisible (espace insécable + n° de page, 2 pt, blanc).
+   * Une « rangée » est un paragraphe sans texte visible ; ses images sont chargées. */
+  function collectPageData(context) {
+    var paras = context.document.body.paragraphs;
+    paras.load("items/text");
+    return context.sync().then(function () {
+      var rows = [];
+      var markers = [];
+      var page = 1;
+      paras.items.forEach(function (para) {
+        var text = para.text || "";
+        var marker = text.match(/^\u00A0(\d+)\s*$/);
+        if (marker) {
+          var target = parseInt(marker[1], 10);
+          markers.push({ para: para, page: target });
+          page = target;
           return;
         }
-        if (mode === "height") {
-          var refH = Math.min.apply(null, items.map(function (p) { return p.height; }));
-          items.forEach(function (p) {
-            var f = refH / p.height;
-            p.width = Math.round(p.width * f * 100) / 100;
-            p.height = Math.round(refH * 100) / 100;
-          });
-        } else if (mode === "width") {
-          var refW = Math.min.apply(null, items.map(function (p) { return p.width; }));
-          items.forEach(function (p) {
-            var f = refW / p.width;
-            p.height = Math.round(p.height * f * 100) / 100;
-            p.width = Math.round(refW * 100) / 100;
-          });
-        } else {
-          var ref = items.reduce(function (a, b) {
+        if (text.trim() === "") rows.push({ para: para, page: page, pics: [] });
+      });
+      rows.forEach(function (r) { r.para.inlinePictures.load("items/width,items/height"); });
+      return context.sync().then(function () {
+        rows.forEach(function (r) { r.pics = r.para.inlinePictures.items; });
+        return { rows: rows, markers: markers };
+      });
+    });
+  }
+
+  function rowsForScope(data, scope) {
+    if (scope === "all") return data.rows;
+    return data.rows.filter(function (r) { return r.page === scope; });
+  }
+
+  function currentScope() {
+    return els.toolPage && els.toolPage.value ? els.toolPage.value : "all";
+  }
+
+  function refreshPageSelector() {
+    Word.run(function (context) {
+      return collectPageData(context).then(function (data) {
+        var pages = [];
+        data.rows.forEach(function (r) {
+          if (r.pics.length > 0 && pages.indexOf(r.page) === -1) pages.push(r.page);
+        });
+        pages.sort(function (a, b) { return a - b; });
+        var previous = currentScope();
+        els.toolPage.innerHTML = "";
+        var optAll = document.createElement("option");
+        optAll.value = "all";
+        optAll.textContent = "Toutes les pages";
+        els.toolPage.appendChild(optAll);
+        pages.forEach(function (p) {
+          var opt = document.createElement("option");
+          opt.value = String(p);
+          opt.textContent = "Page " + p;
+          els.toolPage.appendChild(opt);
+        });
+        els.toolPage.value = (previous !== "all" && pages.indexOf(parseInt(previous, 10)) !== -1)
+          ? previous : "all";
+      });
+    }).catch(function () { /* hors document Word : ignore */ });
+  }
+
+  /* A — Redimensionnement groupé proportionnel des images de la portée choisie.
+   * - "*-min" : référence = la plus petite image (réduction) ;
+   * - "*-max" : référence = la plus grande (agrandissement, limité à la zone utile) ;
+   * - h/w/uniform : même hauteur / même largeur / taille identique. */
+  function toolUniform(mode) {
+    var scope = currentScope();
+    Word.run(function (context) {
+      return collectPageData(context).then(function (data) {
+        var pics = rowsForScope(data, scope).reduce(function (acc, r) {
+          return acc.concat(r.pics);
+        }, []);
+        if (pics.length === 0) {
+          setStatus("Aucune image dans la portée choisie.", "error");
+          return;
+        }
+        var heights = pics.map(function (p) { return p.height; });
+        var widths = pics.map(function (p) { return p.width; });
+        var maxWPt = (PhotoLayouts.CONTENT_W - 2) * MM_TO_PT;
+        var maxHPt = (PhotoLayouts.CONTENT_H - 2) * MM_TO_PT;
+        var factor;
+        if (mode === "h-min") {
+          var refH = Math.min.apply(null, heights);
+          factor = function (p) { return refH / p.height; };
+        } else if (mode === "w-min") {
+          var refW = Math.min.apply(null, widths);
+          factor = function (p) { return refW / p.width; };
+        } else if (mode === "uni-min") {
+          var refSmall = pics.reduce(function (a, b) {
             return (a.width * a.height <= b.width * b.height) ? a : b;
           });
-          items.forEach(function (p) {
-            var f = Math.min(ref.width / p.width, ref.height / p.height);
-            p.width = Math.round(p.width * f * 100) / 100;
-            p.height = Math.round(p.height * f * 100) / 100;
+          factor = function (p) {
+            return Math.min(refSmall.width / p.width, refSmall.height / p.height);
+          };
+        } else if (mode === "h-max") {
+          var refHMax = Math.max.apply(null, heights);
+          factor = function (p) { return refHMax / p.height; };
+        } else if (mode === "w-max") {
+          var refWMax = Math.max.apply(null, widths);
+          factor = function (p) { return refWMax / p.width; };
+        } else {
+          var refBig = pics.reduce(function (a, b) {
+            return (a.width * a.height >= b.width * b.height) ? a : b;
           });
+          factor = function (p) {
+            return Math.max(refBig.width / p.width, refBig.height / p.height);
+          };
         }
+        var capped = false;
+        pics.forEach(function (p) {
+          var f = factor(p);
+          var fc = Math.min(f, maxWPt / p.width, maxHPt / p.height);
+          if (fc < f - 0.001) capped = true;
+          p.width = Math.round(p.width * fc * 100) / 100;
+          p.height = Math.round(p.height * fc * 100) / 100;
+        });
         return context.sync().then(function () {
-          setStatus("Redimensionnement appliqué à " + items.length + " image(s).", "ok");
+          setStatus("Redimensionnement appliqué à " + pics.length + " image(s)" +
+            (capped ? " (agrandissement limité à la zone utile)" : "") + ".", "ok");
         });
       });
     }).catch(function (error) {
@@ -515,25 +631,23 @@
     });
   }
 
-  /* Alignement (gauche / centre / droite) des rangées de photos : un paragraphe
-   * ne contenant que des images et des espaces est aligné, les paragraphes de
-   * texte existants ne sont pas touchés. */
+  /* B — Alignement horizontal des rangées de la portée : un paragraphe sans texte
+   * visible est aligné ; les paragraphes de texte existants ne sont pas touchés. */
   function toolAlign(alignment) {
+    var scope = currentScope();
     var wordAlignment = alignment === "left" ? Word.Alignment.left :
       alignment === "right" ? Word.Alignment.right : Word.Alignment.centered;
     Word.run(function (context) {
-      var paras = context.document.body.paragraphs;
-      paras.load("items/text");
-      return context.sync().then(function () {
+      return collectPageData(context).then(function (data) {
         var touched = 0;
-        paras.items.forEach(function (para) {
-          if ((para.text || "").trim() === "") {
-            para.alignment = wordAlignment;
+        rowsForScope(data, scope).forEach(function (r) {
+          if (r.pics.length > 0) {
+            r.para.alignment = wordAlignment;
             touched++;
           }
         });
         return context.sync().then(function () {
-          setStatus("Alignement appliqué (" + touched + " rangée(s)/paragraphe(s) vides).", "ok");
+          setStatus("Alignement appliqué (" + touched + " rangée(s)).", "ok");
         });
       });
     }).catch(function (error) {
@@ -542,43 +656,176 @@
     });
   }
 
-  /* Espacement équitable : dans chaque rangée (paragraphe d'images sans texte),
-   * remplace les séparateurs par un nombre d'espaces calculé pour répartir
-   * équitablement les images sur la largeur de la zone de contenu. */
-  function toolEvenSpacing() {
+  /* B — Alignements et espacements verticaux, page par page : l'espace restant
+   * sous les rangées est soit collé en haut, soit collé en bas, soit réparti
+   * équitablement (au-dessus, entre les rangées, en dessous). */
+  function toolVAlign(kind) {
+    var scope = currentScope();
     Word.run(function (context) {
-      var paras = context.document.body.paragraphs;
-      paras.load("items/text");
-      return context.sync().then(function () {
-        var rows = paras.items.filter(function (p) { return (p.text || "").trim() === ""; });
-        rows.forEach(function (p) { p.inlinePictures.load("items/width,items/height"); });
-        return context.sync().then(function () {
-          var searches = [];
-          rows.forEach(function (para) {
-            var items = para.inlinePictures.items;
-            if (items.length < 2) return;
-            var sumW = items.reduce(function (s, pic) { return s + pic.width; }, 0) / MM_TO_PT;
-            var gapMm = (PhotoLayouts.CONTENT_W - sumW) / (items.length - 1);
-            if (gapMm < SPACE_MM / 2) return;
-            var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
-            searches.push({ range: para.getRange(), spacer: spacer });
+      return collectPageData(context).then(function (data) {
+        var byPage = {};
+        rowsForScope(data, scope).forEach(function (r) {
+          if (r.pics.length === 0) return;
+          if (!byPage[r.page]) byPage[r.page] = [];
+          byPage[r.page].push(r);
+        });
+        var pages = Object.keys(byPage);
+        if (pages.length === 0) {
+          setStatus("Aucune rangée d'images dans la portée choisie.", "error");
+          return;
+        }
+        pages.forEach(function (p) {
+          var rows = byPage[p];
+          var rowHeights = rows.map(function (r) {
+            return Math.max.apply(null, r.pics.map(function (pic) { return pic.height; }));
           });
-          return searches.reduce(function (chain, entry) {
-            return chain.then(function () {
-              var found = entry.range.search(" {1,}", { matchWildcards: true });
-              found.load("items");
-              return context.sync().then(function () {
-                found.items.forEach(function (match) {
-                  match.insertText(entry.spacer, Word.InsertLocation.replace);
-                });
-                return context.sync();
-              });
+          var used = rowHeights.reduce(function (s, h) { return s + h; }, 0);
+          var leftover = Math.max(0, PhotoLayouts.CONTENT_H * MM_TO_PT - used);
+          if (kind === "top") {
+            rows.forEach(function (r) { r.para.spaceBefore = 0; });
+          } else if (kind === "bottom") {
+            rows.forEach(function (r) { r.para.spaceBefore = 0; r.para.spaceAfter = 0; });
+            rows[0].para.spaceBefore = leftover;
+          } else {
+            var gap = leftover / (rows.length + 1);
+            rows.forEach(function (r, i) {
+              r.para.spaceBefore = i === 0 ? gap : 0;
+              r.para.spaceAfter = gap;
             });
-          }, Promise.resolve()).then(function () {
-            setStatus(searches.length > 0
-              ? "Espacement équitable appliqué sur " + searches.length + " rangée(s)."
-              : "Rien à ajuster (rangées pleines ou une seule image par rangée).",
-              "ok");
+          }
+        });
+        return context.sync().then(function () {
+          setStatus("Positionnement vertical appliqué (" + pages.length + " page(s)).", "ok");
+        });
+      });
+    }).catch(function (error) {
+      setStatus("Erreur : " + ((error && (error.message || error)) || "inconnue"), "error");
+      console.error(error);
+    });
+  }
+
+  /* B — Espacement horizontal équitable : dans chaque rangée de la portée, remplace
+   * les séparateurs par un nombre d'espaces calculé pour répartir les images sur
+   * la largeur de la zone de contenu. */
+  function toolEvenSpacing() {
+    var scope = currentScope();
+    Word.run(function (context) {
+      return collectPageData(context).then(function (data) {
+        var targets = rowsForScope(data, scope).filter(function (r) { return r.pics.length >= 2; });
+        if (targets.length === 0) {
+          setStatus("Rien à ajuster (moins de 2 images par rangée dans la portée).", "error");
+          return;
+        }
+        return targets.reduce(function (chain, row) {
+          return chain.then(function () {
+            var sumW = row.pics.reduce(function (s, pic) { return s + pic.width; }, 0) / MM_TO_PT;
+            var gapMm = (PhotoLayouts.CONTENT_W - sumW) / (row.pics.length - 1);
+            if (gapMm < SPACE_MM / 2) return null;
+            var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
+            var found = row.para.getRange().search(" {1,}", { matchWildcards: true });
+            found.load("items");
+            return context.sync().then(function () {
+              found.items.forEach(function (match) {
+                match.insertText(spacer, Word.InsertLocation.replace);
+              });
+              return context.sync();
+            });
+          });
+        }, Promise.resolve()).then(function () {
+          setStatus("Espacement horizontal appliqué sur " + targets.length + " rangée(s).", "ok");
+        });
+      });
+    }).catch(function (error) {
+      setStatus("Erreur : " + ((error && (error.message || error)) || "inconnue"), "error");
+      console.error(error);
+    });
+  }
+
+  /* C — Réorganise la page choisie : lit les images de la page (HTML → base64),
+   * recalcule le placement avec le modèle sélectionné dans la liste, supprime les
+   * rangées existantes et reconstruit la page au même endroit. */
+  function toolReorganize() {
+    var scope = currentScope();
+    if (scope === "all") {
+      setStatus("Choisissez d'abord une page dans « Appliquer à » : la réorganisation " +
+        "s'applique à une seule page.", "error");
+      return;
+    }
+    var pageNum = parseInt(scope, 10);
+    var layoutId = els.layoutSelect.value;
+    Word.run(function (context) {
+      var body = context.document.body;
+      return collectPageData(context).then(function (data) {
+        var pageRows = data.rows.filter(function (r) {
+          return r.page === pageNum && r.pics.length > 0;
+        });
+        var pics = pageRows.reduce(function (acc, r) { return acc.concat(r.pics); }, []);
+        if (pics.length === 0) {
+          setStatus("Page " + pageNum + " : aucune image.", "error");
+          return;
+        }
+        var htmlResults = pics.map(function (pic) { return pic.getRange().getHtml(); });
+        return context.sync().then(function () {
+          var images = [];
+          for (var i = 0; i < pics.length; i++) {
+            var html = htmlResults[i].value || "";
+            var match = html.match(/src="data:image\/[a-zA-Z+.-]+;base64,([A-Za-z0-9+/=]+)"/);
+            if (!match) {
+              setStatus("Impossible d'extraire une image de la page " + pageNum +
+                " (contenu non reconnu). Réinsérez la série si elle vient d'une " +
+                "version antérieure du complément.", "error");
+              return;
+            }
+            images.push({
+              base64: match[1],
+              width: pics[i].width / MM_TO_PT,
+              height: pics[i].height / MM_TO_PT
+            });
+          }
+          var photoObjs = images.map(function (im) {
+            return {
+              isPortrait: im.height >= im.width,
+              sourceBytes: 0,
+              width: im.width,
+              height: im.height
+            };
+          });
+          var isPele = layoutId === "pele2" || layoutId === "pele3";
+          var plan = PhotoLayouts.buildPlan(photoObjs,
+            isPele ? "auto" : "manual", isPele ? null : layoutId,
+            { largeAsHalfPage: !els.optLarge || els.optLarge.checked });
+          if (plan.pages.length !== 1) {
+            setStatus("Le modèle choisi donne " + plan.pages.length + " page(s) pour " +
+              images.length + " photo(s) : choisissez un modèle de capacité suffisante " +
+              "pour une seule page.", "error");
+            return;
+          }
+          var layout = plan.pages[0].layout;
+          pageRows.forEach(function (r) { r.para.delete(); });
+          var anchor = null;
+          data.markers.forEach(function (m) {
+            if (m.page === pageNum + 1) anchor = m.para;
+          });
+          var createPara = anchor
+            ? function () { return anchor.insertParagraph("", Word.InsertLocation.before); }
+            : function () { return body.insertParagraph("", Word.InsertLocation.end); };
+          var cellIndex = 0;
+          layout.rows.forEach(function (row) {
+            var dims = [];
+            for (var c = 0; c < row.cells.length; c++) {
+              var rect = PhotoLayouts.cellRect(layout, cellIndex);
+              var im = images[plan.pages[0].photoIndexes[cellIndex]];
+              cellIndex++;
+              var size = PhotoLayouts.fitInCell(rect.w, rect.h, im.width, im.height);
+              dims.push({ base64: im.base64, w: size[0], h: size[1] });
+            }
+            addRowParagraph(createPara, dims, rowGapMm(dims),
+              row.h * PhotoLayouts.CONTENT_H);
+          });
+          return context.sync().then(function () {
+            setStatus("Page " + pageNum + " réorganisée (" + images.length +
+              " photo(s), modèle « " + layout.id + " »).", "ok");
+            refreshPageSelector();
           });
         });
       });

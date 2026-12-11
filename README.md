@@ -74,6 +74,15 @@ minimiser le vide sur chaque page — **sans limite de nombre de pages**.
   de sélection.
 - Aperçu du **plan d'insertion** (pages, modèles, nombre de photos par page) avant
   insertion.
+- **Outils du document** (après insertion), applicables à **toutes les pages ou à une
+  page choisie** dans un sélecteur :
+  - *Redimensionnement proportionnel* : même hauteur / même largeur / taille
+    identique, sur la plus petite ou sur la plus grande (agrandissements limités à
+    la zone utile) ;
+  - *Positionnement* : aligner le bord gauche/centre/droit, aligner le bord haut en
+    haut ou le bord bas en bas, espacement équitable horizontal et vertical ;
+  - *Réorganisation* : reconstruit la page choisie avec le modèle sélectionné dans
+    la liste (utile après réorganisation manuelle).
 
 ## Structure
 

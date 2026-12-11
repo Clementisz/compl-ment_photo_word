@@ -263,3 +263,17 @@ button.primary:not(:disabled):hover { background: var(--brand-dark); }
 }
 
 .tools-grid button:hover { border-color: var(--brand); }
+
+.tools-group h3 {
+  font-size: 12px;
+  margin: 12px 0 6px;
+  color: var(--brand);
+}
+
+#tool-page {
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
