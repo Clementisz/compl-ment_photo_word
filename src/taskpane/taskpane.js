@@ -92,6 +92,7 @@
       els.diagnosticButton.addEventListener("click", runDiagnostics);
     }
     els.toolPage = document.getElementById("tool-page");
+    els.pageHint = document.getElementById("page-hint");
     [
       ["tool-h-min", function () { toolUniform("h-min"); }],
       ["tool-h-max", function () { toolUniform("h-max"); }],
@@ -111,7 +112,7 @@
       var button = document.getElementById(pair[0]);
       if (button) button.addEventListener("click", pair[1]);
     });
-    refreshPageSelector();
+    refreshPageHint();
 
     updateUi();
   });
@@ -386,7 +387,7 @@
               photos.length + " photos (" + totalMo.toFixed(1) + " Mo). " +
               "Pour déplacer une photo librement : clic droit > Habillage du texte > " +
               "Derrière le texte. Effacez le volet avant la série suivante.", "ok");
-            refreshPageSelector();
+            refreshPageHint();
             els.insertButton.disabled = false;
           });
         });
@@ -449,10 +450,16 @@
       sumW += s.w;
     });
     var spacer = new Array(spacerForGap(gapMm) + 1).join(" ");
+    var hasHtml = false;
     sizes.forEach(function (s, i) {
-      var picture = paragraph.insertInlinePictureFromBase64(s.base64, Word.InsertLocation.end);
-      picture.width = s.w * MM_TO_PT;
-      picture.height = s.h * MM_TO_PT;
+      if (s.base64) {
+        var picture = paragraph.insertInlinePictureFromBase64(s.base64, Word.InsertLocation.end);
+        picture.width = s.w * MM_TO_PT;
+        picture.height = s.h * MM_TO_PT;
+      } else if (s.html) {
+        paragraph.getRange().insertHtml(s.html, Word.InsertLocation.end);
+        hasHtml = true;
+      }
       if (i < sizes.length - 1) {
         paragraph.insertText(spacer, Word.InsertLocation.end);
       }
@@ -460,6 +467,7 @@
     var leftover = Math.max(0, (rowH - maxH) / 2 - 2);
     paragraph.spaceBefore = leftover * MM_TO_PT;
     paragraph.spaceAfter = leftover * MM_TO_PT;
+    paragraph.hasHtmlPics = hasHtml;
     return paragraph;
   }
 
@@ -502,20 +510,21 @@
   }
 
   /* Découpage du document en pages : les sauts de page insérés par le complément
-   * portent un marqueur invisible (espace insécable + n° de page, 2 pt, blanc).
-   * Une « rangée » est un paragraphe sans texte visible ; ses images sont chargées. */
+   * portent un marqueur invisible (n° de page en 2 pt blanc, précédé d'un espace
+   * insécable que Word peut renvoyer tel quel ou en espace simple). Une « rangée »
+   * est un paragraphe sans texte visible ; ses images sont chargées. */
   function collectPageData(context) {
     var paras = context.document.body.paragraphs;
-    paras.load("items/text");
+    paras.load("items/text,items/font/size");
     return context.sync().then(function () {
       var rows = [];
       var markers = [];
       var page = 1;
       paras.items.forEach(function (para) {
         var text = para.text || "";
-        var marker = text.match(/^\u00A0(\d+)\s*$/);
-        if (marker) {
-          var target = parseInt(marker[1], 10);
+        var size = para.font ? para.font.size : null;
+        if (/^\s*\d+\s*$/.test(text) && size !== null && size !== undefined && size <= 4) {
+          var target = parseInt(text, 10);
           markers.push({ para: para, page: target });
           page = target;
           return;
@@ -536,10 +545,12 @@
   }
 
   function currentScope() {
-    return els.toolPage && els.toolPage.value ? els.toolPage.value : "all";
+    var value = els.toolPage ? String(els.toolPage.value || "").trim() : "";
+    var n = parseInt(value, 10);
+    return (value !== "" && !isNaN(n) && n >= 1) ? n : "all";
   }
 
-  function refreshPageSelector() {
+  function refreshPageHint() {
     Word.run(function (context) {
       return collectPageData(context).then(function (data) {
         var pages = [];
@@ -547,22 +558,14 @@
           if (r.pics.length > 0 && pages.indexOf(r.page) === -1) pages.push(r.page);
         });
         pages.sort(function (a, b) { return a - b; });
-        var previous = currentScope();
-        els.toolPage.innerHTML = "";
-        var optAll = document.createElement("option");
-        optAll.value = "all";
-        optAll.textContent = "Toutes les pages";
-        els.toolPage.appendChild(optAll);
-        pages.forEach(function (p) {
-          var opt = document.createElement("option");
-          opt.value = String(p);
-          opt.textContent = "Page " + p;
-          els.toolPage.appendChild(opt);
-        });
-        els.toolPage.value = (previous !== "all" && pages.indexOf(parseInt(previous, 10)) !== -1)
-          ? previous : "all";
+        els.pageHint.textContent = pages.length > 0
+          ? "Pages détectées : " + pages.join(", ")
+          : "Aucune page avec images détectée (insérez une série pour activer le " +
+            "découpage par page).";
       });
-    }).catch(function () { /* hors document Word : ignore */ });
+    }).catch(function (error) {
+      console.warn("Détection des pages impossible : ", error);
+    });
   }
 
   /* A — Redimensionnement groupé proportionnel des images de la portée choisie.
@@ -674,6 +677,7 @@
           setStatus("Aucune rangée d'images dans la portée choisie.", "error");
           return;
         }
+        var spacerJobs = [];
         pages.forEach(function (p) {
           var rows = byPage[p];
           var rowHeights = rows.map(function (r) {
@@ -687,14 +691,65 @@
             rows.forEach(function (r) { r.para.spaceBefore = 0; r.para.spaceAfter = 0; });
             rows[0].para.spaceBefore = leftover;
           } else {
-            var gap = leftover / (rows.length + 1);
+            /* "even" : marges blanches uniformes sur toute la page — le même espace
+             * en haut, entre les images d'une ligne, entre les lignes et en bas.
+             * Les images sont recalées (ratio conservé, hauteur commune par ligne)
+             * pour rendre l'égalité possible, puis les espaces horizontaux sont
+             * alignés sur la même valeur. */
+            var R = rows.length;
+            var ratios = rows.map(function (r) {
+              return r.pics.reduce(function (s, pic) {
+                return s + pic.width / pic.height;
+              }, 0);
+            });
+            var counts = rows.map(function (r) { return r.pics.length; });
+            var sumInv = 0;
+            var sumN1 = 0;
+            for (var i = 0; i < R; i++) {
+              sumInv += 1 / ratios[i];
+              sumN1 += (counts[i] - 1) / ratios[i];
+            }
+            var denom = (R + 1) - sumN1;
+            var g = (PhotoLayouts.CONTENT_H - PhotoLayouts.CONTENT_W * sumInv) / denom;
+            if (!isFinite(g) || g < 2) g = 2;
+            var totalH = 0;
+            var rowHs = ratios.map(function (S, i) {
+              var h = (PhotoLayouts.CONTENT_W - (counts[i] - 1) * g) / S;
+              var cap = PhotoLayouts.CONTENT_H - (R + 1) * g;
+              if (h > cap) h = cap;
+              if (h < 10) h = 10;
+              totalH += h;
+              return h;
+            });
+            var leftoverMm = Math.max(0,
+              PhotoLayouts.CONTENT_H - totalH - (R + 1) * g - 1);
+            g += leftoverMm / (R + 1);
             rows.forEach(function (r, i) {
-              r.para.spaceBefore = i === 0 ? gap : 0;
-              r.para.spaceAfter = gap;
+              r.pics.forEach(function (pic) {
+                var ratio = pic.width / pic.height;
+                pic.height = Math.round(rowHs[i] * MM_TO_PT * 100) / 100;
+                pic.width = Math.round(rowHs[i] * ratio * MM_TO_PT * 100) / 100;
+              });
+              r.para.lineSpacing = 12;
+              r.para.spaceBefore = i === 0 ? g * MM_TO_PT : 0;
+              r.para.spaceAfter = g * MM_TO_PT;
+              var spacer = new Array(spacerForGap(g) + 1).join(" ");
+              var found = r.para.getRange().search(" {1,}", { matchWildcards: true });
+              found.load("items");
+              spacerJobs.push({ found: found, spacer: spacer });
             });
           }
         });
         return context.sync().then(function () {
+          return spacerJobs.reduce(function (chain, job) {
+            return chain.then(function () {
+              job.found.items.forEach(function (match) {
+                match.insertText(job.spacer, Word.InsertLocation.replace);
+              });
+              return context.sync();
+            });
+          }, Promise.resolve());
+        }).then(function () {
           setStatus("Positionnement vertical appliqué (" + pages.length + " page(s)).", "ok");
         });
       });
@@ -744,6 +799,23 @@
   /* C — Réorganise la page choisie : lit les images de la page (HTML → base64),
    * recalcule le placement avec le modèle sélectionné dans la liste, supprime les
    * rangées existantes et reconstruit la page au même endroit. */
+  /* Extrait une image d'un fragment HTML renvoyé par Word : base64 intégré si
+   * disponible, sinon la balise <img> telle quelle (réinsertion par HTML). */
+  function extractImageFromHtml(html) {
+    var patterns = [
+      /src="data:image\/[^;"]+;base64,([A-Za-z0-9+\/=]+)"/,
+      /src='data:image\/[^;']+;base64,([A-Za-z0-9+\/=]+)'/,
+      /data:image\/[^"' ]+;base64,([A-Za-z0-9+\/=]{200,})/
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+      var m = html.match(patterns[i]);
+      if (m) return { base64: m[1] };
+    }
+    var tag = html.match(/<img[^>]*>/i);
+    if (tag) return { html: tag[0] };
+    return null;
+  }
+
   function toolReorganize() {
     var scope = currentScope();
     if (scope === "all") {
@@ -767,20 +839,29 @@
         var htmlResults = pics.map(function (pic) { return pic.getRange().getHtml(); });
         return context.sync().then(function () {
           var images = [];
+          var missing = 0;
           for (var i = 0; i < pics.length; i++) {
             var html = htmlResults[i].value || "";
-            var match = html.match(/src="data:image\/[a-zA-Z+.-]+;base64,([A-Za-z0-9+/=]+)"/);
-            if (!match) {
-              setStatus("Impossible d'extraire une image de la page " + pageNum +
-                " (contenu non reconnu). Réinsérez la série si elle vient d'une " +
-                "version antérieure du complément.", "error");
-              return;
+            var extracted = extractImageFromHtml(html);
+            if (!extracted) {
+              missing++;
+              console.warn("Réorganisation : HTML non exploitable pour l'image " + (i + 1) +
+                " : " + html.substring(0, 400));
+              continue;
             }
             images.push({
-              base64: match[1],
+              base64: extracted.base64 || null,
+              html: extracted.html || null,
               width: pics[i].width / MM_TO_PT,
               height: pics[i].height / MM_TO_PT
             });
+          }
+          if (missing > 0) {
+            setStatus("Impossible d'exploiter " + missing + " image(s) de la page " +
+              pageNum + " (détails en console F12). " +
+              (images.length > 0 ? "Les autres peuvent être réorganisées." :
+                "Réinsérez la série pour réessayer."), "error");
+            if (images.length === 0) return;
           }
           var photoObjs = images.map(function (im) {
             return {
@@ -809,6 +890,7 @@
           var createPara = anchor
             ? function () { return anchor.insertParagraph("", Word.InsertLocation.before); }
             : function () { return body.insertParagraph("", Word.InsertLocation.end); };
+          var builtRows = [];
           var cellIndex = 0;
           layout.rows.forEach(function (row) {
             var dims = [];
@@ -817,15 +899,41 @@
               var im = images[plan.pages[0].photoIndexes[cellIndex]];
               cellIndex++;
               var size = PhotoLayouts.fitInCell(rect.w, rect.h, im.width, im.height);
-              dims.push({ base64: im.base64, w: size[0], h: size[1] });
+              dims.push({
+                base64: im.base64 || null,
+                html: im.html || null,
+                w: size[0],
+                h: size[1]
+              });
             }
-            addRowParagraph(createPara, dims, rowGapMm(dims),
-              row.h * PhotoLayouts.CONTENT_H);
+            builtRows.push({
+              paragraph: addRowParagraph(createPara, dims, rowGapMm(dims),
+                row.h * PhotoLayouts.CONTENT_H),
+              sizes: dims
+            });
           });
           return context.sync().then(function () {
-            setStatus("Page " + pageNum + " réorganisée (" + images.length +
-              " photo(s), modèle « " + layout.id + " »).", "ok");
-            refreshPageSelector();
+            var htmlRows = builtRows.filter(function (br) { return br.paragraph.hasHtmlPics; });
+            htmlRows.forEach(function (br) {
+              br.paragraph.inlinePictures.load("items/width,items/height");
+            });
+            return context.sync().then(function () {
+              htmlRows.forEach(function (br) {
+                br.paragraph.inlinePictures.items.forEach(function (pic, i) {
+                  if (br.sizes[i]) {
+                    pic.width = br.sizes[i].w * MM_TO_PT;
+                    pic.height = br.sizes[i].h * MM_TO_PT;
+                  }
+                });
+              });
+              return context.sync().then(function () {
+                setStatus("Page " + pageNum + " réorganisée (" + images.length +
+                  " photo(s), modèle « " + layout.id + " »)" +
+                  (missing > 0 ? " — " + missing + " image(s) non récupérable(s) omise(s)." : "."),
+                  missing > 0 ? "error" : "ok");
+                refreshPageHint();
+              });
+            });
           });
         });
       });

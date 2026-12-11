@@ -86,8 +86,9 @@
     <section class="card">
       <h2>Outils du document</h2>
       <div class="field">
-        <label for="tool-page">Appliquer à</label>
-        <select id="tool-page"><option value="all">Toutes les pages</option></select>
+        <label for="tool-page">Appliquer à — n° de page (vide = toutes)</label>
+        <input type="number" id="tool-page" min="1" placeholder="Toutes les pages" />
+        <span id="page-hint" class="muted small"></span>
       </div>
       <div class="tools-group">
         <h3>A — Redimensionnement (proportionnel)</h3>
