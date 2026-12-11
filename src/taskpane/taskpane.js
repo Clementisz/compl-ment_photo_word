@@ -523,7 +523,13 @@
       paras.items.forEach(function (para) {
         var text = para.text || "";
         var size = para.font ? para.font.size : null;
-        if (/^\s*\d+\s*$/.test(text) && size !== null && size !== undefined && size <= 4) {
+        /* Marqueur = paragraphe rédui à un numéro. L'espace insécable que nous
+         * insérons identifie le nôtre à coup sûr (Word peut renvoyer la taille de
+         * police null sur ces paragraphes) ; à défaut, un numéro seul en ≤ 4 pt. */
+        var hasNbsp = text.indexOf("\u00A0") !== -1;
+        var isMarker = /^\s*\d+\s*$/.test(text) &&
+          (hasNbsp || (size !== null && size !== undefined && size <= 4));
+        if (isMarker) {
           var target = parseInt(text, 10);
           markers.push({ para: para, page: target });
           page = target;
@@ -544,6 +550,23 @@
     return data.rows.filter(function (r) { return r.page === scope; });
   }
 
+  /* Résumé des pages détectées avec leur nombre d'images, pour les messages
+   * de statut : « p.1 (5 img), p.2 (4 img) ». */
+  function describePages(data) {
+    var counts = {};
+    data.rows.forEach(function (r) {
+      if (r.pics.length > 0) counts[r.page] = (counts[r.page] || 0) + r.pics.length;
+    });
+    var parts = Object.keys(counts).sort(function (a, b) { return a - b; }).map(function (p) {
+      return "p." + p + " (" + counts[p] + " img)";
+    });
+    return parts.length > 0 ? parts.join(", ") : "aucune image détectée";
+  }
+
+  function scopeLabel(scope) {
+    return scope === "all" ? "tout le document" : "page " + scope;
+  }
+
   function currentScope() {
     var value = els.toolPage ? String(els.toolPage.value || "").trim() : "";
     var n = parseInt(value, 10);
@@ -553,15 +576,8 @@
   function refreshPageHint() {
     Word.run(function (context) {
       return collectPageData(context).then(function (data) {
-        var pages = [];
-        data.rows.forEach(function (r) {
-          if (r.pics.length > 0 && pages.indexOf(r.page) === -1) pages.push(r.page);
-        });
-        pages.sort(function (a, b) { return a - b; });
-        els.pageHint.textContent = pages.length > 0
-          ? "Pages détectées : " + pages.join(", ")
-          : "Aucune page avec images détectée (insérez une série pour activer le " +
-            "découpage par page).";
+        els.pageHint.textContent = "Pages détectées : " + describePages(data) +
+          " (insérez une série pour activer le découpage par page).";
       });
     }).catch(function (error) {
       console.warn("Détection des pages impossible : ", error);
@@ -580,7 +596,8 @@
           return acc.concat(r.pics);
         }, []);
         if (pics.length === 0) {
-          setStatus("Aucune image dans la portée choisie.", "error");
+          setStatus("Aucune image dans la portée choisie (pages détectées : " +
+            describePages(data) + ").", "error");
           return;
         }
         var heights = pics.map(function (p) { return p.height; });
@@ -615,17 +632,30 @@
             return Math.max(refBig.width / p.width, refBig.height / p.height);
           };
         }
+        /* Garde-fou : « sur la plus petite » ne fait que réduire, « sur la plus
+         * grande » ne fait qu'agrandir — même si la portée détectée est plus
+         * large que prévu, aucune image ne change dans l'autre sens. */
+        var neverEnlarge = mode.indexOf("-min") !== -1;
         var capped = false;
+        var changed = 0;
         pics.forEach(function (p) {
           var f = factor(p);
+          f = neverEnlarge ? Math.min(f, 1) : Math.max(f, 1);
           var fc = Math.min(f, maxWPt / p.width, maxHPt / p.height);
           if (fc < f - 0.001) capped = true;
+          if (Math.abs(fc - 1) > 0.001) changed++;
           p.width = Math.round(p.width * fc * 100) / 100;
           p.height = Math.round(p.height * fc * 100) / 100;
         });
         return context.sync().then(function () {
-          setStatus("Redimensionnement appliqué à " + pics.length + " image(s)" +
-            (capped ? " (agrandissement limité à la zone utile)" : "") + ".", "ok");
+          if (changed === 0) {
+            setStatus("Portée : " + scopeLabel(scope) + " (" + pics.length +
+              " image(s)) — images déjà à la taille cible, aucun changement.", "ok");
+            return;
+          }
+          setStatus("Redimensionnement appliqué (" + scopeLabel(scope) + " — " +
+            pics.length + " image(s), " + changed + " modifiée(s)" +
+            (capped ? ", agrandissement limité à la zone utile" : "") + ").", "ok");
         });
       });
     }).catch(function (error) {
@@ -674,7 +704,8 @@
         });
         var pages = Object.keys(byPage);
         if (pages.length === 0) {
-          setStatus("Aucune rangée d'images dans la portée choisie.", "error");
+          setStatus("Aucune rangée d'images dans la portée choisie (pages détectées : " +
+            describePages(data) + ").", "error");
           return;
         }
         var spacerJobs = [];
@@ -833,7 +864,9 @@
         });
         var pics = pageRows.reduce(function (acc, r) { return acc.concat(r.pics); }, []);
         if (pics.length === 0) {
-          setStatus("Page " + pageNum + " : aucune image.", "error");
+          setStatus("Page " + pageNum + " : aucune image détectée. Pages détectées : " +
+            describePages(data) + ". Si votre document vient d'une insertion ancienne, " +
+            "réinsérez la série pour activer le découpage par page.", "error");
           return;
         }
         var htmlResults = pics.map(function (pic) { return pic.getRange().getHtml(); });
